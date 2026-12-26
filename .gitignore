@@ -1,0 +1,12 @@
+# Build Rust
+/target/
+
+# File temporanei del motore di copia
+*.copyfast.part
+
+# File di sistema / editor
+Thumbs.db
+Desktop.ini
+.DS_Store
+*.swp
+*~

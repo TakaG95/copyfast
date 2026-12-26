@@ -1,0 +1,27 @@
+[package]
+name = "copyfast"
+version = "1.0.0"
+edition = "2021"
+description = "CopyFast - copiatura e spostamento file veloce per Windows (GUI + CLI)"
+publish = false
+build = "build.rs"
+
+[[bin]]
+name = "copyfast"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"] }
+rfd = "0.18"
+clap = { version = "4.6", features = ["derive"] }
+blake3 = "1.8"
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
+walkdir = "3"
+ctrlc = "3.5"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

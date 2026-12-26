@@ -1,0 +1,3 @@
+[toolchain]
+# Toolchain GNU: autosufficiente (linker e librerie incluse), non richiede Visual Studio.
+channel = "stable-x86_64-pc-windows-gnu"

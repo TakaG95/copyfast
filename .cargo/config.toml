@@ -1,0 +1,8 @@
+# Toolchain predefinito per questo progetto: x86_64-pc-windows-gnu.
+# È autosufficiente (non serve Visual Studio né la Windows SDK) e produce un
+# eseguibile nativo x64 con CRT e librerie statiche: nessuna DLL runtime da copiare.
+[build]
+target = "x86_64-pc-windows-gnu"
+
+[target.x86_64-pc-windows-gnu]
+rustflags = ["-C", "target-feature=+crt-static"]
