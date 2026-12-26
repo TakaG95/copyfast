@@ -12,7 +12,7 @@
 //! campioni reali di `shared.speed_bps`.
 
 use std::collections::{HashMap, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
@@ -27,6 +27,7 @@ use egui::{
 use crate::engine::{
     self, JobHandle, JobReport, JobSpec, Mode, SpeedPreset, Verify, PH_CLEANUP, PH_COPY, PH_SCAN,
 };
+use crate::hw;
 use crate::util::{eta_secs, fmt_bytes, fmt_eta, fmt_speed};
 
 // ------------------------------------------------------------ palette "Moderno"
@@ -1035,6 +1036,9 @@ pub struct CopyFastApp {
     smooth: HashMap<usize, (f32, f64)>,
     toast: Option<Toast>,
     ghosts: Vec<Ghost>,
+    // hardware rilevato all'avvio e cache del tipo di disco per volume (es. "D:")
+    hw: hw::Hardware,
+    disk_cache: HashMap<String, hw::DiskKind>,
 }
 
 impl CopyFastApp {
@@ -1083,6 +1087,25 @@ impl CopyFastApp {
             smooth: HashMap::new(),
             toast: None,
             ghosts: Vec::new(),
+            hw: hw::detect(),
+            disk_cache: HashMap::new(),
+        }
+    }
+
+    /// Tipo di disco di un percorso, con cache per volume (una sola lettura per unità).
+    fn disk_kind_cached(&mut self, path: &Path) -> Option<hw::DiskKind> {
+        let key = hw::root_key(path)?;
+        let kind = if let Some(k) = self.disk_cache.get(&key) {
+            *k
+        } else {
+            let k = hw::disk_kind_for_path(path).unwrap_or(hw::DiskKind::Unknown);
+            self.disk_cache.insert(key, k);
+            k
+        };
+        if kind == hw::DiskKind::Unknown {
+            None
+        } else {
+            Some(kind)
         }
     }
 
@@ -1317,20 +1340,89 @@ impl CopyFastApp {
 impl CopyFastApp {
     fn sidebar(&mut self, ui: &mut Ui) {
         let w = ui.available_width();
-        let side_h = 372.0;
+        let inner_w = w - 48.0;
+        let p0 = ui.painter().clone();
+
+        // Dati hardware (letti all'avvio) e dischi di sorgente/destinazione (cache per volume).
+        let dest_kind = {
+            let d = self.dest_input.trim().trim_matches('"').to_string();
+            if d.is_empty() {
+                None
+            } else {
+                self.disk_kind_cached(Path::new(&d))
+            }
+        };
+        let src_kind = match self.sources.first().cloned() {
+            Some(p) => self.disk_kind_cached(&p),
+            None => None,
+        };
+        let adv = hw::advice(&self.hw, dest_kind);
+        let hint = hw::dest_hint(dest_kind);
+        let disks = hw::disk_line(src_kind, dest_kind);
+
+        // Testi impaginati prima di allocare: l'altezza della scheda resta esatta.
+        let g_hw = p0.layout(adv.hw_line.clone(), f_mono(10.5), MUTED, inner_w);
+        let g_disks = disks.as_ref().map(|s| p0.layout(s.clone(), f_mono(10.5), MUTED, inner_w));
+        let g_adv: Vec<_> = adv
+            .lines
+            .iter()
+            .map(|s| p0.layout(s.clone(), f_ui(11.0), MUTED, inner_w - 4.0))
+            .collect();
+        let g_reason = p0.layout(adv.reason.clone(), f_ui(11.0), TEXT2, inner_w - 4.0);
+        let g_hint = hint.map(|t| p0.layout(t.to_string(), f_ui(11.0), TEXT2, inner_w - 34.0));
+        let wrap_resume = inner_w - 28.0;
+        let g_res1 = p0.layout("Riprendi e salta i file già copiati e identici".into(), f_ui(12.5), TEXT, wrap_resume);
+        let g_res2 = p0.layout("Confronta dimensione e hash prima di sovrascrivere.".into(), f_ui(11.5), MUTED, wrap_resume);
+
+        // Altezza totale (stessi passi del disegno qui sotto).
+        const TOP: f32 = 26.0;
+        const ROW_H: f32 = 36.0;
+        const ADV_GAP: f32 = 5.0;
+        const BLOCK_GAP: f32 = 10.0;
+        const BADGE_H: f32 = 20.0;
+        let mut hh: f32 = TOP + 16.0 + g_hw.size().y;
+        if let Some(gd) = &g_disks {
+            hh += 3.0 + gd.size().y;
+        }
+        hh += 14.0;
+        for i in 0..4 {
+            hh += ROW_H + ADV_GAP + g_adv[i].size().y + BLOCK_GAP;
+            if i == adv.recommended {
+                hh += 2.0 + BADGE_H + 4.0 + g_reason.size().y + 2.0;
+            }
+        }
+        hh += 14.0;
+        hh += 1.0 + 18.0;
+        hh += 4.0 + g_res1.size().y + 8.0 + g_res2.size().y;
+        if let Some(gh) = &g_hint {
+            hh += 14.0 + 1.0 + 12.0 + gh.size().y + 20.0;
+        }
+        hh += 28.0;
+        let side_h = hh;
+
         let (rect, _) = ui.allocate_exact_size(vec2(w, side_h), Sense::hover());
         depth_card(ui.painter(), rect, 20);
         let p = ui.painter().clone();
         let x0 = rect.left() + 24.0;
-        let mut y = rect.top() + 26.0;
+        let mut y = rect.top() + TOP;
 
         // Intestazione
         p.text(pos2(x0, y), Align2::LEFT_CENTER, "Preset velocità", f_semi(13.0), TEXT2);
         let tele = format!("{}T · {} MB", self.threads, self.buffer_mb);
         p.text(pos2(rect.right() - 24.0, y), Align2::RIGHT_CENTER, tele, f_mono(11.5), PRIMARY);
-        y += 24.0;
+        y += 16.0;
 
-        // Voci preset
+        // Valori rilevati: thread, core, RAM e tipo di disco.
+        p.galley(pos2(x0, y), g_hw.clone(), MUTED);
+        y += g_hw.size().y;
+        if let Some(gd) = &g_disks {
+            y += 3.0;
+            p.galley(pos2(x0, y), gd.clone(), MUTED);
+            y += gd.size().y;
+        }
+        y += 14.0;
+
+        // Voci preset: ognuna con il costo reale (thread e RAM) e il badge del consigliato.
         let opts = [
             (SpeedPreset::Risparmio, "Risparmio"),
             (SpeedPreset::Bilanciato, "Bilanciato"),
@@ -1339,7 +1431,7 @@ impl CopyFastApp {
         ];
         for (idx, (val, label)) in opts.into_iter().enumerate() {
             let spec_s = format!("{}T · {} MB", val.threads(), val.buffer_bytes() / (1024 * 1024));
-            let rr = Rect::from_min_size(pos2(x0, y), vec2(rect.width() - 48.0, 36.0));
+            let rr = Rect::from_min_size(pos2(x0, y), vec2(inner_w, ROW_H));
             let sel_t = self.preset_t[idx].clamp(0.0, 1.0);
             let resp = ui
                 .interact(rr, ui.scope_id().with(("preset", label)), Sense::click())
@@ -1364,25 +1456,44 @@ impl CopyFastApp {
                 self.threads = val.threads();
                 self.buffer_mb = val.buffer_bytes() / (1024 * 1024);
             }
-            y += 40.0;
+            y += ROW_H + ADV_GAP;
+
+            // Riga di consiglio: costo reale del preset su questo PC.
+            p.galley(pos2(x0 + 2.0, y), g_adv[idx].clone(), MUTED);
+            y += g_adv[idx].size().y + BLOCK_GAP;
+
+            // Badge "Consigliato per il tuo PC" + motivazione.
+            if idx == adv.recommended {
+                y += 2.0;
+                let bfont = f_semi(10.5);
+                let bt = "Consigliato per il tuo PC";
+                let tw = p.layout_no_wrap(bt.into(), bfont.clone(), POS).size().x;
+                let pill = Rect::from_min_size(pos2(x0 + 2.0, y), vec2(tw + 36.0, BADGE_H));
+                p.rect_filled(pill, CornerRadius::same(10), mix(SURFACE_HI, POS, 0.18));
+                p.rect_stroke(pill, CornerRadius::same(10), Stroke::new(1.0, fade(POS, 0.55)), StrokeKind::Inside);
+                draw_icon_at(&p, "check", pos2(pill.left() + 13.0, pill.center().y), POS, 11.0);
+                p.text(pos2(pill.left() + 24.0, pill.center().y), Align2::LEFT_CENTER, bt, bfont, POS);
+                y += BADGE_H + 4.0;
+                p.galley(pos2(x0 + 2.0, y), g_reason.clone(), TEXT2);
+                y += g_reason.size().y + 2.0;
+            }
         }
 
         // Nota "Personalizzato": compare con dissolvenza quando si modificano thread o buffer.
         if self.custom_t > 0.01 {
             p.text(
-                pos2(x0, y + 4.0),
+                pos2(x0, y + 7.0),
                 Align2::LEFT_CENTER,
                 "Personalizzato (thread e buffer modificati)",
                 f_ui(11.5),
                 fade(MUTED, self.custom_t),
             );
         }
-        y += 20.0;
+        y += 14.0;
 
         // Separatore
-        y += 12.0;
-        p.rect_filled(Rect::from_min_size(pos2(x0, y), vec2(rect.width() - 48.0, 1.0)), 0.0, Color32::from_rgba_unmultiplied(0x59, 0x42, 0x37, 80));
-        y += 22.0;
+        p.rect_filled(Rect::from_min_size(pos2(x0, y), vec2(inner_w, 1.0)), 0.0, Color32::from_rgba_unmultiplied(0x59, 0x42, 0x37, 80));
+        y += 18.0;
 
         // Riprendi intelligente
         let rr = Rect::from_min_size(pos2(x0, y), vec2(18.0, 18.0));
@@ -1396,14 +1507,30 @@ impl CopyFastApp {
             let pts = vec![pos2(c.x + 4.4, c.y + 9.3), pos2(c.x + 7.6, c.y + 12.3), pos2(c.x + 13.6, c.y + 5.6)];
             p.add(egui::Shape::line(pts, Stroke::new(2.0, ON_PRIMARY)));
         }
-        let wrap_w = rect.width() - 48.0 - 28.0;
-        let g1 = p.layout("Riprendi e salta i file già copiati e identici".into(), f_ui(12.5), if hov { PRIMARY } else { TEXT }, wrap_w);
+        let g1 = if hov {
+            p.layout("Riprendi e salta i file già copiati e identici".into(), f_ui(12.5), PRIMARY, wrap_resume)
+        } else {
+            g_res1.clone()
+        };
         let h1 = g1.size().y;
         p.galley(pos2(x0 + 28.0, y - 4.0), g1, if hov { PRIMARY } else { TEXT });
-        let g2 = p.layout("Confronta dimensione e hash prima di sovrascrivere.".into(), f_ui(11.5), MUTED, wrap_w);
-        p.galley(pos2(x0 + 28.0, y - 4.0 + h1 + 8.0), g2, MUTED);
+        p.galley(pos2(x0 + 28.0, y - 4.0 + h1 + 8.0), g_res2.clone(), MUTED);
         if resp.clicked() {
             self.resume = !self.resume;
+        }
+        y += 4.0 + g_res1.size().y + 8.0 + g_res2.size().y;
+
+        // Hint per destinazione lenta o esterna: il limite è il disco, non la CPU.
+        if let Some(gh) = &g_hint {
+            y += 14.0;
+            p.rect_filled(Rect::from_min_size(pos2(x0, y), vec2(inner_w, 1.0)), 0.0, Color32::from_rgba_unmultiplied(0x59, 0x42, 0x37, 80));
+            y += 1.0 + 12.0;
+            let box_h = gh.size().y + 20.0;
+            let br = Rect::from_min_size(pos2(x0, y), vec2(inner_w, box_h));
+            p.rect_filled(br, CornerRadius::same(10), mix(SURFACE, WARN, 0.10));
+            p.rect_stroke(br, CornerRadius::same(10), Stroke::new(1.0, fade(mix(OUTLINE, WARN, 0.45), 0.9)), StrokeKind::Inside);
+            draw_icon_at(&p, "drive", pos2(br.left() + 16.0, br.top() + 17.5), WARN, 13.0);
+            p.galley(pos2(br.left() + 28.0, br.top() + 10.0), gh.clone(), TEXT2);
         }
     }
 
@@ -2609,7 +2736,7 @@ impl eframe::App for CopyFastApp {
                             let side_w = 264.0;
                             let gap = 16.0;
                             let main_w = w - side_w - gap;
-                            let side_h: f32 = 372.0;
+                            let side_h: f32 = 700.0;
                             let flow_h: f32 = 26.0 + flow_height(self.sources.len());
                             let dock_h = 76.0 + 180.0 * ease_out(self.adv_t.clamp(0.0, 1.0));
                             let top_block_h = flow_h + 12.0 + dock_h + 12.0;

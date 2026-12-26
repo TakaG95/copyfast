@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/TakaG95/copyfast/releases/latest"><img src="https://img.shields.io/badge/Scarica-v1.0.0-F46A12?style=for-the-badge&logo=windows&logoColor=white" alt="Scarica v1.0.0"></a>
+  <a href="https://github.com/TakaG95/copyfast/releases/latest"><img src="https://img.shields.io/badge/Scarica-v1.0.1-F46A12?style=for-the-badge&logo=windows&logoColor=white" alt="Scarica v1.0.1"></a>
   <a href="#compilare"><img src="https://img.shields.io/badge/Compila-cargo%20build-F46A12?style=for-the-badge&logo=rust&logoColor=white" alt="Compila con Cargo"></a>
 </p>
 
@@ -12,7 +12,7 @@
   <img src="https://img.shields.io/badge/Rust-stable-orange?logo=rust&logoColor=white" alt="Rust">
   <img src="https://img.shields.io/badge/GUI-egui%20%2F%20eframe-FFB693" alt="egui / eframe">
   <img src="https://img.shields.io/badge/portable-un%20solo%20exe-2EA043" alt="Portable: un solo exe">
-  <img src="https://img.shields.io/badge/versione-1.0.0-F46A12" alt="Versione 1.0.0">
+  <img src="https://img.shields.io/badge/versione-1.0.1-F46A12" alt="Versione 1.0.1">
   <img src="https://img.shields.io/badge/licenza-uso%20personale%20libero-8A94A6" alt="Licenza: uso personale libero">
 </p>
 
@@ -36,9 +36,9 @@ Clicca su una schermata per aprirla a dimensione piena.
 
 ## Scarica
 
-- **Ultima versione (GitHub Releases):** [CopyFast v1.0.0 — `copyfast.exe`](https://github.com/TakaG95/copyfast/releases/latest) + `SHA256SUMS.txt`
+- **Ultima versione (GitHub Releases):** [CopyFast v1.0.1 — `copyfast.exe`](https://github.com/TakaG95/copyfast/releases/latest) + `SHA256SUMS.txt`
 - **Nel repository:** [`dist/copyfast.exe`](dist/copyfast.exe) (circa 6,4 MB, portable, firmato self-signed)
-- **SHA-256 di `dist/copyfast.exe` (v1.0.0):** `85e831903540bfe540ded9fb925b5f3eb94739c5e0437e0d572bed72a99d07f5`
+- **SHA-256 di `dist/copyfast.exe` (v1.0.1):** `ce95dca4bc288a40a4dc74ce1c6a8d601a519feaf5b939f8eef0c80a0c22d575`
 
 Doppio clic su `copyfast.exe` senza argomenti: si apre la finestra. La firma è **self-signed** (certificato locale, non di una CA pubblica): SmartScreen può mostrare un avviso. Dettagli e certificato pubblico in [Firma del binario](#firma-del-binario-self-signed).
 
@@ -60,6 +60,7 @@ Doppio clic su `copyfast.exe` senza argomenti: si apre la finestra. La firma è 
   - un file bloccato o non leggibile non ferma gli altri: viene ritentato e, se necessario, elencato nel riepilogo finale.
 - **Cartelle, file singoli, più sorgenti**: copia ricorsiva, conserva la data di modifica, crea anche le cartelle vuote, salta collegamenti simbolici, supporta percorsi lunghi oltre 260 caratteri.
 - **Preset di velocità**: combinazioni pronte di thread e buffer (Risparmio risorse, Bilanciato, Veloce, Massima velocità) da scegliere con un clic nella GUI o con `--preset` nella CLI; i valori restano modificabili a mano (diventa "Personalizzato").
+- **Consigli sulle velocità in base al tuo PC**: all'avvio CopyFast legge thread logici e core fisici, RAM totale e tipo di disco di sorgente e destinazione (NVMe, SSD, HDD, USB/rimovibile); ogni preset mostra quanto costa su quel PC (thread usati e RAM occupata), il preset più adatto è evidenziato con il badge "Consigliato per il tuo PC" e una motivazione, e un avviso spiega che con una destinazione lenta o esterna il limite è il disco, non la CPU. Se l'hardware non è leggibile, i consigli restano generici e non compaiono errori.
 - **GUI** (egui/eframe) con tema "Moderno" (palette scura, accento arancio): colonna preset velocità, schede Sorgente e Destinazione con etichette sopra le schede e pulsante "Scambia" (icona + testo, tooltip "Scambia sorgente e destinazione", rotazione breve al clic), coda di trasferimenti, scheda del trasferimento attivo con velocità in grande e grafico degli ultimi 30 secondi, dettaglio per thread, pausa/riprendi, annulla, riepilogo finale con errori. Animazioni solo lato GUI (barra di avanzamento interpolata, hover/pressione dei pulsanti, comparsa e uscita di righe della coda e messaggi di stato, evidenziazione del trascinamento): il motore di copia non viene mai rallentato. Puoi anche trascinare file e cartelle nella finestra.
 - **Logo**: generato da `scripts/make_logo.py` (piastrella scura, foglio bianco, freccia arancio) negli asset `assets/logo_256.png/.rgba`, `assets/logo_mark.png`, `assets/logo.ico` e `assets/icon.o`. Il banner del README è generato da `scripts/make_banner.py` in `docs/banner.png`. I font della GUI sono di sistema (Segoe UI, Segoe UI Semibold, Consolas): nessun font ridistribuito.
 - **Design**: tema "Moderno" (Stitch) con accent arancio `#F46A12` e superfici `#0E131E` / `#171C27` / `#1B202B`; l'impostazione precedente seguiva i principi "unslop" di Damir Sokolovsky (heydamir, CC BY 4.0).
@@ -228,6 +229,7 @@ copyfast/
 ├─ src/
 │  ├─ main.rs              avvio: senza argomenti GUI, con argomenti CLI
 │  ├─ engine.rs            motore: scansione, copia parallela, hash, verifica, ripresa, move sicuro
+│  ├─ hw.rs                rilevamento hardware (core, RAM, tipo di disco) e consigli sui preset
 │  ├─ gui.rs               interfaccia grafica egui/eframe
 │  ├─ cli.rs               riga di comando (clap)
 │  └─ util.rs              formattazione byte/velocità/tempi
@@ -250,7 +252,7 @@ File generati durante il lavoro (temporanei, si possono cancellare):
 - I permessi NTFS/ACL non vengono replicati (su USB con FAT/exFAT non esistono); vengono conservate data di modifica e contenuto.
 - La verifica BLAKE3/xxHash3 richiede la rilettura del file copiato, quindi un trasferimento con verifica è più lento di uno senza (indicativamente circa metà della velocità, a seconda del disco).
 - Con file molto piccoli e tantissimi file, il limite è il disco (operazioni al secondo), non la CPU.
-- Non testato su dischi esterni USB in questo giro: non era collegato nessun disco esterno.
+- Testato su dischi USB dall'autore.
 
 ---
 

@@ -4,6 +4,7 @@
 mod cli;
 mod engine;
 mod gui;
+mod hw;
 mod util;
 
 use clap::Parser;
