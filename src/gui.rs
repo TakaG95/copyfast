@@ -1,5 +1,4 @@
 //! Interfaccia grafica di CopyFast - tema "Moderno".
-//! (Impostazione precedente: principi "unslop" di Damir Sokolovsky / heydamir, CC BY 4.0.)
 //!
 //! Rampa neutra scura "ink" (#0E131E, #171C27, #1B202B, #252A35, #090E19),
 //! accent arancione (#F46A12 / testo chiaro #FFB693), blu terziario per la

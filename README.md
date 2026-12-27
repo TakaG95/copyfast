@@ -16,7 +16,7 @@
   <img src="https://img.shields.io/badge/licenza-uso%20personale%20libero-8A94A6" alt="Licenza: uso personale libero">
 </p>
 
-**CopyFast** è uno strumento gratuito per Windows x64 per **copiare e spostare grandi quantità di dati in modo veloce e sicuro**, con interfaccia grafica semplice e modalità a riga di comando. È un'alternativa leggera a TeraCopy: un solo eseguibile, niente installer, niente dipendenze.
+**CopyFast** è uno strumento gratuito per Windows x64 per **copiare e spostare grandi quantità di dati in modo veloce e sicuro**, con interfaccia grafica semplice e modalità a riga di comando. È leggero: un solo eseguibile, niente installer, niente dipendenze.
 
 Autore: **TakaDev** · Licenza: uso personale libero
 
@@ -65,7 +65,7 @@ Doppio clic su `copyfast.exe` senza argomenti: si apre la finestra. La firma è 
 - **Consigli sulle velocità in base al tuo PC**: all'avvio CopyFast legge thread logici e core fisici, RAM totale e tipo di disco di sorgente e destinazione (NVMe, SSD, HDD, USB/rimovibile); ogni preset mostra quanto costa su quel PC (thread usati e RAM occupata), il preset più adatto è evidenziato con il badge "Consigliato per il tuo PC" e una motivazione, e un avviso spiega che con una destinazione lenta o esterna il limite è il disco, non la CPU. Se l'hardware non è leggibile, i consigli restano generici e non compaiono errori.
 - **GUI** (egui/eframe) con tema "Moderno" (palette scura, accento arancio): colonna preset velocità, schede Sorgente e Destinazione con etichette sopra le schede e pulsante "Scambia" (icona + testo, tooltip "Scambia sorgente e destinazione", rotazione breve al clic), coda di trasferimenti, scheda del trasferimento attivo con velocità in grande e grafico degli ultimi 30 secondi, dettaglio per thread, pausa/riprendi, annulla, riepilogo finale con errori. Animazioni solo lato GUI (barra di avanzamento interpolata, hover/pressione dei pulsanti, comparsa e uscita di righe della coda e messaggi di stato, evidenziazione del trascinamento): il motore di copia non viene mai rallentato. Puoi anche trascinare file e cartelle nella finestra.
 - **Logo**: generato da `scripts/make_logo.py` (piastrella scura, foglio bianco, freccia arancio) negli asset `assets/logo_256.png/.rgba`, `assets/logo_mark.png`, `assets/logo.ico` e `assets/icon.o`. Il banner del README è generato da `scripts/make_banner.py` in `docs/banner.png`. I font della GUI sono di sistema (Segoe UI, Segoe UI Semibold, Consolas): nessun font ridistribuito.
-- **Design**: tema "Moderno" (Stitch) con accent arancio `#F46A12` e superfici `#0E131E` / `#171C27` / `#1B202B`; l'impostazione precedente seguiva i principi "unslop" di Damir Sokolovsky (heydamir, CC BY 4.0).
+- **Design**: tema "Moderno" (Stitch) con accent arancio `#F46A12` e superfici `#0E131E` / `#171C27` / `#1B202B`.
 - **CLI** con gli stessi motori: `copy`, `move`, `hash`, `verify`.
 
 ---
@@ -273,6 +273,3 @@ File generati durante il lavoro (temporanei, si possono cancellare):
 
 - **CopyFast** è distribuito con licenza **d'uso personale libero**: puoi usarlo gratis per uso personale. Il codice è pubblico su questo repository.
 - Autore: **TakaDev**.
-- L'impostazione grafica precedente seguiva i principi "unslop" di Damir Sokolovsky (heydamir, CC BY 4.0).
-- Font: di sistema (Segoe UI, Segoe UI Semibold, Consolas), nessun font ridistribuito.
-- Icona e logo: disegnati per CopyFast, generati con `scripts/make_logo.py`; banner con `scripts/make_banner.py`.
