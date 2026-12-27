@@ -273,3 +273,265 @@ File generati durante il lavoro (temporanei, si possono cancellare):
 
 - **CopyFast** è distribuito con licenza **d'uso personale libero**: puoi usarlo gratis per uso personale. Il codice è pubblico su questo repository.
 - Autore: **TakaDev**.
+
+---
+
+# English version
+
+**CopyFast** is a free tool for Windows x64 to **copy and move large amounts of data quickly and safely**, with a simple graphical interface and a command-line mode. It is lightweight: one single executable, no installer, no dependencies.
+
+Author: **TakaDev** · License: free personal use
+
+---
+
+## Preview
+
+| Overview | Source ↔ destination swap |
+|:---:|:---:|
+| [![GUI overview](docs/screenshots/01-panoramica.png)](docs/screenshots/01-panoramica.png) | [![Swap with animation and confirmation message](docs/screenshots/02-scambio.png)](docs/screenshots/02-scambio.png) |
+| **Transfer in progress** | **Completed** |
+| [![Transfer in progress with speed, graph and progress bar](docs/screenshots/03-trasferimento.png)](docs/screenshots/03-trasferimento.png) | [![Final summary and queue with verification passed](docs/screenshots/04-completato.png)](docs/screenshots/04-completato.png) |
+
+Click a screenshot to open it at full size.
+
+---
+
+## Download
+
+- **Latest version (GitHub Releases):** [CopyFast v1.0.2 — `copyfast.exe`](https://github.com/TakaG95/copyfast/releases/latest) + `SHA256SUMS.txt`
+- **In the repository:** [`dist/copyfast.exe`](dist/copyfast.exe) (about 10.9 MB, portable, self-signed)
+- **SHA-256 of `dist/copyfast.exe` (v1.0.2):** `b77600d5764bb20cbb7c945137357f13341bad7e4b457266b70521ac394f1db2`
+
+**What is new in v1.0.2:** fixed the white window that appeared on some Windows PCs (for example laptops with Intel + NVIDIA GPUs and a Parsec virtual display): the GUI now uses Direct3D through **wgpu** instead of OpenGL (glow).
+
+Double-click `copyfast.exe` with no arguments to open the window. The signature is **self-signed** (a local certificate, not from a public CA): SmartScreen may show a warning. Details and public certificate in [Binary signature (self-signed)](#binary-signature-self-signed).
+
+---
+
+## Features
+
+- **Portable**: one single `copyfast.exe` file (about 10 MB). It runs from any folder, USB drive or external disk. It does not need .NET, the Visual C++ Redistributable or other runtimes: it uses only Windows system DLLs.
+- **Fast with huge amounts of data**:
+  - parallel copy with multiple threads (default: min(CPU, 4), adjustable 1–16);
+  - large buffers per thread (default 8 MB, adjustable 1–64 MB);
+  - sequential reads with a Windows cache hint (`FILE_FLAG_SEQUENTIAL_SCAN`);
+  - on external USB/SATA/SSD disks the copy uses large blocks with few head movements.
+- **Optional integrity check**: none, **xxHash3** (very fast) or **BLAKE3** (fast and cryptographically secure). During the copy the source hash is computed; then the copied file is read back from disk and compared. If it does not match, the file is copied again (up to 3 attempts) and, if it still fails, reported as an error.
+- **Safe move**: copy → (verify) → delete the source only if everything succeeded. If something fails, the source stays intact. At the end it removes empty source folders.
+- **Resume and error handling**:
+  - copies to a temporary file `name.copyfast.part` in the destination, renamed when the copy is complete;
+  - if you cancel or something goes wrong, running the same transfer again resumes **from the exact point** where it stopped (inside the partial file) and skips files that are already copied and identical (same size and date);
+  - a locked or unreadable file does not stop the others: it is retried and, if needed, listed in the final summary.
+- **Folders, single files, multiple sources**: recursive copy, keeps the modification date, creates empty folders too, skips symbolic links, supports long paths over 260 characters.
+- **Speed presets**: ready-made combinations of threads and buffer (Resource saving, Balanced, Fast, Maximum speed) to pick with one click in the GUI or with `--preset` in the CLI; the values stay editable by hand (it becomes "Custom").
+- **Speed advice based on your PC**: at startup CopyFast reads logical threads and physical cores, total RAM and the disk type of source and destination (NVMe, SSD, HDD, USB/removable); each preset shows its cost on that PC (threads used and RAM taken), the best preset is highlighted with the badge "Recommended for your PC" and a reason, and a note explains that with a slow or external destination the limit is the disk, not the CPU. If the hardware cannot be read, the advice stays generic and no errors appear.
+- **GUI** (egui/eframe) with the "Modern" theme (dark palette, orange accent): speed preset column, Source and Destination tabs with labels above the tabs and a "Swap" button (icon + text, tooltip "Swap source and destination", short rotation on click), transfer queue, active transfer tab with large speed and a graph of the last 30 seconds, per-thread detail, pause/resume, cancel, final summary with errors. Animations only in the GUI (interpolated progress bar, button hover/press, queue rows and status messages appearing and leaving, drag highlight): the copy engine is never slowed down. You can also drag files and folders into the window.
+- **Logo**: generated by `scripts/make_logo.py` (dark tile, white sheet, orange arrow) into the assets `assets/logo_256.png/.rgba`, `assets/logo_mark.png`, `assets/logo.ico` and `assets/icon.o`. The README banner is generated by `scripts/make_banner.py` into `docs/banner.png`. The GUI fonts are system fonts (Segoe UI, Segoe UI Semibold, Consolas): no font is redistributed.
+- **Design**: "Modern" theme (Stitch) with orange accent `#F46A12` and surfaces `#0E131E` / `#171C27` / `#1B202B`.
+- **CLI** with the same engines: `copy`, `move`, `hash`, `verify`.
+
+---
+
+## Graphics renderer (since v1.0.2)
+
+Since version **1.0.2** the GUI uses **Direct3D through wgpu** (an eframe backend) instead of OpenGL/glow. On some Windows PCs (for example laptops with Intel + NVIDIA GPUs and a Parsec virtual display) the OpenGL backend created a valid context without errors, but the window stayed white; with wgpu the window draws correctly. It requires Windows 10/11 with up-to-date graphics drivers.
+
+![CopyFast v1.0.2 with the wgpu renderer](docs/screenshots/copyfast-wgpu.png)
+
+---
+
+## Build
+
+Requirements: [Rust](https://rustup.rs) (toolchain `stable`). The project uses the **`x86_64-pc-windows-gnu`** target (set in `rust-toolchain.toml`): it is self-contained and does not need Visual Studio or the Windows SDK. If it is missing, rustup downloads it on the first command.
+
+```powershell
+cd copyfast
+cargo build --release
+```
+
+The executable is written to `target\x86_64-pc-windows-gnu\release\copyfast.exe`.
+The build is already optimized: `opt-level = 3`, `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`, `strip = true`, static CRT.
+
+To build, copy to `dist\` and sign in one step:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build.ps1
+```
+
+To sign only (after copying the exe to `dist\`):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\sign.ps1
+```
+
+To regenerate logo and banner (needs Python 3 with Pillow):
+
+```powershell
+python scripts\make_logo.py
+python scripts\make_banner.py
+```
+
+---
+
+## Usage
+
+### GUI (normal use)
+
+**Double-click `copyfast.exe`** with no arguments to open the window (the flashing console closes by itself).
+
+1. Add one or more **Sources** (`+ Add` button / `File...` / `Folder...`, text field with Enter, or drag files into the window). Added sources appear at once in a list inside the Source tab, with icon, name, orange counter and a button to remove them. The "Swap" button swaps source and destination when there is one source (or when the paths are still in the text fields); with more sources it asks you to reduce them to one.
+2. Choose the **Destination** with `Browse...`.
+3. Choose **Copy** or **Move**, the **verification** (default BLAKE3) and the **speed preset** (default Balanced). If you want, change threads and buffer by hand: the preset becomes "Custom".
+4. Press **Add to queue**. The transfer starts at once; you can add more while one is running.
+5. In the queue you see for each job: size, progress bar, speed, time left, state, **Pause/Resume** and **Cancel** buttons. At the bottom: detail of the files being copied per thread and the summary of the last job.
+6. If you cancel a job, run it again with the same paths ("Resume" option on) to continue where it stopped.
+
+### Command line (CLI)
+
+```
+copyfast copy <sources...> <destination> [options]
+copyfast move <sources...> <destination> [options]
+copyfast hash <file> [--algo xxh3|blake3]
+copyfast verify <source> <destination> [--algo xxh3|blake3] [--threads N]
+copyfast gui
+```
+
+Options for `copy` / `move`:
+
+| Option | Meaning |
+|---|---|
+| `--preset risparmio\|bilanciato\|veloce\|massimo` | Speed preset (default `bilanciato`) |
+| `--threads N` | Copy threads (overrides the preset; default min(CPU, 4)) |
+| `--buffer-mb N` | Buffer per thread in MB (overrides the preset; default 8) |
+| `--verify none\|xxh3\|blake3` | Integrity check (default `none`) |
+| `--no-resume` | Always overwrite; does not resume partial files |
+| `--quiet` | Less output |
+
+Speed presets:
+
+| Preset | Threads | Buffer per thread | Ideal for |
+|---|---|---|---|
+| Resource saving (`risparmio`) | 1 | 1 MB | background use, slow PCs, low usage |
+| Balanced (`bilanciato`) | up to 4 (min(CPU, 4)) | 8 MB | everyday use (default) |
+| Fast (`veloce`) | up to 8 (min(CPU, 8), at least 2) | 16 MB | SSD, many files |
+| Maximum speed (`massimo`) | up to 16 (min(CPU, 16), at least 4) | 32 MB | NVMe, large files |
+
+With explicit `--threads` or `--buffer-mb` the preset is overridden ("custom").
+
+Examples:
+
+```powershell
+copyfast copy D:\Photos E:\Backup --verify blake3
+copyfast move C:\Video D:\Archive --verify xxh3 --threads 4 --buffer-mb 16
+copyfast copy D:\Photos E:\Backup --preset veloce --verify xxh3
+copyfast copy D:\Photos E:\Backup --preset risparmio
+copyfast hash D:\Backup\film.mkv --algo blake3
+copyfast verify D:\Photos E:\Backup\Photos --algo blake3
+```
+
+Exit codes: `0` completed, `1` completed with errors, `2` files differ (`verify` command), `3` cancelled (run again to resume), `4` wrong arguments.
+
+With `Ctrl+C` during copy/move: the first press cancels cleanly (partial files stay for resume), the second one exits at once.
+
+Path semantics notes:
+- **folder** source `D:\Photos` → destination `E:\Backup` creates `E:\Backup\Photos\...`;
+- **file** source `D:\photo.jpg` → destination `E:\Backup` creates `E:\Backup\photo.jpg`;
+- the destination must be a folder (it is created if it does not exist).
+
+---
+
+## Binary signature (self-signed)
+
+The executable in `dist\copyfast.exe` is **signed with Authenticode (SHA-256)** using a **self-signed** certificate created on this PC:
+
+- Subject: `CN=TakaDev CopyFast (self-signed)`
+- Type: code signing (EKU `1.3.6.1.5.5.7.3.3`), RSA 3072 key, SHA-256, valid for 3 years
+- Location: current user store `Cert:\CurrentUser\My` (private key not exportable, stays only on this PC)
+- Public certificate: `cert\copyfast-selfsigned.cer` (only needed to install it as trusted on other PCs)
+- Signature applied with `Set-AuthenticodeSignature` (PowerShell), because on this PC `signtool.exe` from the Windows SDK is not installed.
+
+Useful scripts:
+
+| Script | What it does |
+|---|---|
+| `scripts\make-cert.ps1` | Creates the certificate (if missing) and exports `cert\copyfast-selfsigned.cer` |
+| `scripts\sign.ps1` | Signs `dist\copyfast.exe` with the certificate in the store |
+| `scripts\build.ps1` | Builds in release, copies to `dist\` and signs |
+| `scripts\trust-cert.ps1` | Installs the public certificate as trusted (current user, no admin) |
+
+### Limits of the self-signed signature (important)
+
+- The signature is **valid only locally**: it is not issued by a Certification Authority that Windows trusts. That is why `Get-AuthenticodeSignature` shows `UnknownError` ("chain ends in an untrusted root certificate") until the certificate is installed as trusted.
+- **SmartScreen and "Unknown publisher"**: a self-signed certificate **does not** give SmartScreen reputation. On this PC, after installing the certificate as trusted, the "Unknown publisher" warning in the file properties disappears and the signature is valid; the SmartScreen warning when downloading from the Internet can still remain, because SmartScreen is based on reputation and recognized EV/OV certificates.
+- On **another PC** the signature is not trusted until you import `cert\copyfast-selfsigned.cer` as trusted (see below). The private key is not in the project: to sign on another PC, create a new certificate there with `scripts\make-cert.ps1`.
+- Anyone with access to this PC as your user could use the key in the store to sign other files: this is normal for a self-signed user certificate.
+- For a signature recognized everywhere with no warnings you need a paid **OV or EV** certificate from a public CA, with the key in a token/HSM; or a cloud signing service. It is not needed for personal use.
+
+### How to trust the certificate (remove the warning on this PC)
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\trust-cert.ps1
+```
+
+or by hand, no admin (current user):
+
+```powershell
+certutil -user -addstore Root cert\copyfast-selfsigned.cer
+certutil -user -addstore TrustedPublisher cert\copyfast-selfsigned.cer
+```
+
+After installation, `Get-AuthenticodeSignature dist\copyfast.exe` must show `Status: Valid`. To remove it: open `certmgr.msc` → "Trusted Root Certification Authorities" → Certificates → delete `TakaDev CopyFast (self-signed)`, then repeat in "Trusted Publishers".
+
+To check the signature:
+
+```powershell
+Get-AuthenticodeSignature .\dist\copyfast.exe | Format-List Status, StatusMessage, SignerCertificate
+```
+
+---
+
+## Project structure
+
+```
+copyfast/
+├─ Cargo.toml              dependencies and optimized release profile
+├─ rust-toolchain.toml     toolchain stable-x86_64-pc-windows-gnu
+├─ .cargo/config.toml      GNU target + static CRT
+├─ .gitignore              excludes target/ and temporary files
+├─ src/
+│  ├─ lib.rs               CopyFast library (binary modules)
+│  ├─ main.rs              CopyFast startup: no arguments = GUI, with arguments = CLI
+│  ├─ engine.rs            engine: scan, parallel copy, hash, verify, resume, safe move
+│  ├─ hw.rs                hardware detection (cores, RAM, disk type) and preset advice
+│  ├─ gui.rs               egui/eframe graphical interface (wgpu/Direct3D renderer)
+│  ├─ ui_kit.rs            GUI theme and UI components
+│  ├─ cli.rs               command line (clap)
+│  └─ util.rs              byte/speed/time formatting
+├─ assets/                 logo (PNG/ICO/RGBA) and Windows icon (icon.o)
+├─ docs/
+│  ├─ banner.png           README banner (scripts/make_banner.py)
+│  └─ screenshots/         real CopyFast GUI screenshots
+├─ scripts/                build, certificate, sign, trust, logo and banner
+├─ cert/copyfast-selfsigned.cer   public certificate (no private key)
+├─ dist/copyfast.exe       compiled and signed executable (portable) + SHA256SUMS.txt
+└─ README.md
+```
+
+Files generated during work (temporary, can be deleted):
+- `*.copyfast.part` in the destination, only while a transfer is incomplete or cancelled.
+
+## Notes and known limits
+
+- Does not copy symbolic links or junctions (it skips them).
+- NTFS permissions/ACLs are not replicated (they do not exist on FAT/exFAT USB drives); modification date and content are kept.
+- BLAKE3/xxHash3 verification requires reading the copied file again, so a transfer with verification is slower than one without (roughly about half the speed, depending on the disk).
+- With very small files and a very high file count, the limit is the disk (operations per second), not the CPU.
+- The GUI requires Direct3D (wgpu): Windows 10/11 with up-to-date graphics drivers.
+- Tested on USB disks by the author.
+
+---
+
+## License and credits
+
+- **CopyFast** is released under the **free personal use** license: you can use it for free for personal use. The code is public on this repository.
+- Author: **TakaDev**.
