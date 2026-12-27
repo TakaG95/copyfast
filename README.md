@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/TakaG95/copyfast/releases/latest"><img src="https://img.shields.io/badge/Scarica-v1.0.1-F46A12?style=for-the-badge&logo=windows&logoColor=white" alt="Scarica v1.0.1"></a>
+  <a href="https://github.com/TakaG95/copyfast/releases/latest"><img src="https://img.shields.io/badge/Scarica-v1.0.2-F46A12?style=for-the-badge&logo=windows&logoColor=white" alt="Scarica v1.0.2"></a>
   <a href="#compilare"><img src="https://img.shields.io/badge/Compila-cargo%20build-F46A12?style=for-the-badge&logo=rust&logoColor=white" alt="Compila con Cargo"></a>
 </p>
 
@@ -12,7 +12,7 @@
   <img src="https://img.shields.io/badge/Rust-stable-orange?logo=rust&logoColor=white" alt="Rust">
   <img src="https://img.shields.io/badge/GUI-egui%20%2F%20eframe-FFB693" alt="egui / eframe">
   <img src="https://img.shields.io/badge/portable-un%20solo%20exe-2EA043" alt="Portable: un solo exe">
-  <img src="https://img.shields.io/badge/versione-1.0.1-F46A12" alt="Versione 1.0.1">
+  <img src="https://img.shields.io/badge/versione-1.0.2-F46A12" alt="Versione 1.0.2">
   <img src="https://img.shields.io/badge/licenza-uso%20personale%20libero-8A94A6" alt="Licenza: uso personale libero">
 </p>
 
@@ -36,9 +36,11 @@ Clicca su una schermata per aprirla a dimensione piena.
 
 ## Scarica
 
-- **Ultima versione (GitHub Releases):** [CopyFast v1.0.1 — `copyfast.exe`](https://github.com/TakaG95/copyfast/releases/latest) + `SHA256SUMS.txt`
-- **Nel repository:** [`dist/copyfast.exe`](dist/copyfast.exe) (circa 6,4 MB, portable, firmato self-signed)
-- **SHA-256 di `dist/copyfast.exe` (v1.0.1):** `ce95dca4bc288a40a4dc74ce1c6a8d601a519feaf5b939f8eef0c80a0c22d575`
+- **Ultima versione (GitHub Releases):** [CopyFast v1.0.2 — `copyfast.exe`](https://github.com/TakaG95/copyfast/releases/latest) + `SHA256SUMS.txt`
+- **Nel repository:** [`dist/copyfast.exe`](dist/copyfast.exe) (circa 10,9 MB, portable, firmato self-signed)
+- **SHA-256 di `dist/copyfast.exe` (v1.0.2):** `b77600d5764bb20cbb7c945137357f13341bad7e4b457266b70521ac394f1db2`
+
+**Novità v1.0.2:** risolta la finestra bianca che compariva su alcuni PC Windows (per esempio portatili con GPU Intel + NVIDIA e display virtuale Parsec): la GUI ora usa Direct3D tramite **wgpu** invece di OpenGL (glow).
 
 Doppio clic su `copyfast.exe` senza argomenti: si apre la finestra. La firma è **self-signed** (certificato locale, non di una CA pubblica): SmartScreen può mostrare un avviso. Dettagli e certificato pubblico in [Firma del binario](#firma-del-binario-self-signed).
 
@@ -46,7 +48,7 @@ Doppio clic su `copyfast.exe` senza argomenti: si apre la finestra. La firma è 
 
 ## Caratteristiche
 
-- **Portable**: un unico file `copyfast.exe` (circa 6 MB). Funziona da qualsiasi cartella, chiavetta USB o disco esterno. Non richiede .NET, Visual C++ Redistributable o altri runtime: usa solo DLL di sistema di Windows.
+- **Portable**: un unico file `copyfast.exe` (circa 10 MB). Funziona da qualsiasi cartella, chiavetta USB o disco esterno. Non richiede .NET, Visual C++ Redistributable o altri runtime: usa solo DLL di sistema di Windows.
 - **Veloce con dati enormi**:
   - copia parallela con più thread (default: min(CPU, 4), regolabile 1–16);
   - buffer grandi per thread (default 8 MB, regolabile 1–64 MB);
@@ -65,6 +67,14 @@ Doppio clic su `copyfast.exe` senza argomenti: si apre la finestra. La firma è 
 - **Logo**: generato da `scripts/make_logo.py` (piastrella scura, foglio bianco, freccia arancio) negli asset `assets/logo_256.png/.rgba`, `assets/logo_mark.png`, `assets/logo.ico` e `assets/icon.o`. Il banner del README è generato da `scripts/make_banner.py` in `docs/banner.png`. I font della GUI sono di sistema (Segoe UI, Segoe UI Semibold, Consolas): nessun font ridistribuito.
 - **Design**: tema "Moderno" (Stitch) con accent arancio `#F46A12` e superfici `#0E131E` / `#171C27` / `#1B202B`; l'impostazione precedente seguiva i principi "unslop" di Damir Sokolovsky (heydamir, CC BY 4.0).
 - **CLI** con gli stessi motori: `copy`, `move`, `hash`, `verify`.
+
+---
+
+## Renderer grafico (dalla v1.0.2)
+
+Dalla versione **1.0.2** la GUI usa **Direct3D tramite wgpu** (backend di eframe) invece di OpenGL/glow. Su alcuni PC Windows (per esempio portatili con GPU Intel + NVIDIA e display virtuale Parsec) il backend OpenGL creava un contesto valido senza errori, ma la finestra restava bianca; con wgpu la finestra si disegna correttamente. Richiede Windows 10/11 con driver grafici aggiornati.
+
+![CopyFast v1.0.2 con renderer wgpu](docs/screenshots/copyfast-wgpu.png)
 
 ---
 
@@ -227,16 +237,18 @@ copyfast/
 ├─ .cargo/config.toml      target GNU + CRT statico
 ├─ .gitignore              esclude target/ e i file temporanei
 ├─ src/
-│  ├─ main.rs              avvio: senza argomenti GUI, con argomenti CLI
+│  ├─ lib.rs               libreria di CopyFast (moduli del binario)
+│  ├─ main.rs              avvio CopyFast: senza argomenti GUI, con argomenti CLI
 │  ├─ engine.rs            motore: scansione, copia parallela, hash, verifica, ripresa, move sicuro
 │  ├─ hw.rs                rilevamento hardware (core, RAM, tipo di disco) e consigli sui preset
-│  ├─ gui.rs               interfaccia grafica egui/eframe
+│  ├─ gui.rs               interfaccia grafica egui/eframe (renderer wgpu/Direct3D)
+│  ├─ ui_kit.rs            tema e componenti UI della GUI
 │  ├─ cli.rs               riga di comando (clap)
 │  └─ util.rs              formattazione byte/velocità/tempi
 ├─ assets/                 logo (PNG/ICO/RGBA) e icona Windows (icon.o)
 ├─ docs/
 │  ├─ banner.png           banner del README (scripts/make_banner.py)
-│  └─ screenshots/         schermate reali della GUI (panoramica, scambio, trasferimento, completato)
+│  └─ screenshots/         schermate reali della GUI CopyFast
 ├─ scripts/                build, certificato, firma, trust, logo e banner
 ├─ cert/copyfast-selfsigned.cer   certificato pubblico (nessuna chiave privata)
 ├─ dist/copyfast.exe       eseguibile compilato e firmato (portable) + SHA256SUMS.txt
@@ -252,6 +264,7 @@ File generati durante il lavoro (temporanei, si possono cancellare):
 - I permessi NTFS/ACL non vengono replicati (su USB con FAT/exFAT non esistono); vengono conservate data di modifica e contenuto.
 - La verifica BLAKE3/xxHash3 richiede la rilettura del file copiato, quindi un trasferimento con verifica è più lento di uno senza (indicativamente circa metà della velocità, a seconda del disco).
 - Con file molto piccoli e tantissimi file, il limite è il disco (operazioni al secondo), non la CPU.
+- La GUI richiede Direct3D (wgpu): Windows 10/11 con driver grafici aggiornati.
 - Testato su dischi USB dall'autore.
 
 ---

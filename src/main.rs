@@ -1,13 +1,8 @@
 //! CopyFast: copia e spostamento file veloce per Windows.
 //! Senza argomenti apre la GUI; con argomenti usa la CLI (stessi motori).
 
-mod cli;
-mod engine;
-mod gui;
-mod hw;
-mod util;
-
 use clap::Parser;
+use copyfast::{cli, gui};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();

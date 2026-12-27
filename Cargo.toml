@@ -1,17 +1,21 @@
 [package]
 name = "copyfast"
-version = "1.0.0"
+version = "1.0.2"
 edition = "2021"
 description = "CopyFast - copiatura e spostamento file veloce per Windows (GUI + CLI)"
 publish = false
 build = "build.rs"
+
+[lib]
+name = "copyfast"
+path = "src/lib.rs"
 
 [[bin]]
 name = "copyfast"
 path = "src/main.rs"
 
 [dependencies]
-eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"] }
+eframe = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts"] }
 rfd = "0.18"
 clap = { version = "4.6", features = ["derive"] }
 blake3 = "1.8"
