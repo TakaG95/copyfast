@@ -268,14 +268,16 @@ fn cmd_verify(a: &PathBuf, b: &PathBuf, algo: VerifyArg, threads: usize) -> i32 
         eprintln!("Specifica un algoritmo: --algo xxh3 oppure --algo blake3");
         return 4;
     }
-    let ma = match std::fs::metadata(a) {
+    let ea = engine::to_ext(a);
+    let eb = engine::to_ext(b);
+    let ma = match std::fs::metadata(&ea) {
         Ok(m) => m,
         Err(e) => {
             eprintln!("Errore su {}: {}", a.display(), e);
             return 1;
         }
     };
-    let mb = match std::fs::metadata(b) {
+    let mb = match std::fs::metadata(&eb) {
         Ok(m) => m,
         Err(e) => {
             eprintln!("Errore su {}: {}", b.display(), e);
@@ -285,9 +287,9 @@ fn cmd_verify(a: &PathBuf, b: &PathBuf, algo: VerifyArg, threads: usize) -> i32 
     if ma.is_dir() && mb.is_dir() {
         // Confronto ricorsivo: elenca i file di A, cerca lo stesso percorso relativo in B.
         let mut list = Vec::new();
-        for e in walkdir::WalkDir::new(a).follow_links(false).into_iter().filter_map(|e| e.ok()) {
+        for e in walkdir::WalkDir::new(&ea).follow_links(false).into_iter().filter_map(|e| e.ok()) {
             if e.file_type().is_file() {
-                if let Ok(rel) = e.path().strip_prefix(a) {
+                if let Ok(rel) = e.path().strip_prefix(&ea) {
                     list.push((e.path().to_path_buf(), rel.to_path_buf()));
                 }
             }

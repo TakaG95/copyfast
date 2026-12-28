@@ -25,10 +25,11 @@ use egui::{
 
 use crate::engine::{
     self, JobHandle, JobReport, JobSpec, Mode, SpeedPreset, Verify, PH_CLEANUP, PH_COPY, PH_SCAN,
+    PH_VERIFY,
 };
 use crate::hw;
 use crate::power;
-use crate::util::{eta_secs, fmt_bytes, fmt_eta, fmt_speed};
+use crate::util::{eta_text, fmt_bytes, fmt_eta, fmt_speed};
 use crate::ui_kit::*;
 
 // ------------------------------------------------------------ palette "Moderno"
@@ -306,6 +307,7 @@ struct RowView {
     done_secs: f32,
     running: bool,
     paused: bool,
+    verifying: bool,
     done: bool,
     badge: String,
     badge_primary: bool,
@@ -563,6 +565,8 @@ impl CopyFastApp {
                     (format!("Annullato: {}", truncate_str(&title, 48)), ToastKind::Info)
                 } else if report.failed_files > 0 || !report.errors.is_empty() {
                     (format!("Completato con errori: {}", truncate_str(&title, 48)), ToastKind::Error)
+                } else if report.verify != Verify::None {
+                    (format!("Verifica superata: {} · {}", truncate_str(&title, 40), fmt_eta(report.active.as_secs_f64())), ToastKind::Ok)
                 } else {
                     (format!("Completato: {} · {}", truncate_str(&title, 40), fmt_eta(report.active.as_secs_f64())), ToastKind::Ok)
                 };
@@ -1292,6 +1296,7 @@ impl CopyFastApp {
             speed: f64,
             total: u64,
             done: u64,
+            verify_done: u64,
             done_files: u64,
             total_files: u64,
             skipped: u64,
@@ -1308,6 +1313,7 @@ impl CopyFastApp {
                     speed: sh.speed_bps.load(Ordering::Relaxed) as f64,
                     total: sh.total_bytes.load(Ordering::Relaxed),
                     done: sh.done_bytes.load(Ordering::Relaxed),
+                    verify_done: sh.verify_done_bytes.load(Ordering::Relaxed),
                     done_files: sh.done_files.load(Ordering::Relaxed),
                     total_files: sh.total_files.load(Ordering::Relaxed),
                     skipped: sh.skipped_files.load(Ordering::Relaxed),
@@ -1329,6 +1335,15 @@ impl CopyFastApp {
         if pres <= 0.01 {
             return;
         }
+        let verifying = snap.phase == PH_VERIFY;
+        let verify_frac = if snap.total > 0 {
+            (snap.verify_done.min(snap.total) as f32 / snap.total as f32).clamp(0.0, 1.0)
+        } else if snap.total_files > 0 {
+            ((snap.done_files + snap.failed).min(snap.total_files) as f32 / snap.total_files as f32)
+                .clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
         let extra_rows = if snap.phase == PH_COPY { snap.workers.iter().filter(|(_, _, t)| *t > 0).count().min(4) } else { 0 };
         let h_full = 196.0 + extra_rows as f32 * 20.0;
         let h = h_full * pres;
@@ -1354,16 +1369,25 @@ impl CopyFastApp {
                     ("Trasferimento attivo", ORANGE)
                 }
             }
+            PH_VERIFY => ("Verifica in corso, attendere...", PRIMARY),
             PH_CLEANUP => ("Pulizia cartelle sorgente", ORANGE),
             _ => ("Chiusura", ORANGE),
         };
-        status_dot(&p, pos2(rect.left() + 30.0, rect.top() + 30.0), col, 4.0);
+        let status_center = pos2(rect.left() + 30.0, rect.top() + 30.0);
+        if verifying {
+            let t = ui.input(|i| i.time) as f32;
+            draw_spinner(&p, status_center, 6.5, t * 5.0, PRIMARY);
+        } else {
+            status_dot(&p, status_center, col, 4.0);
+        }
         p.text(pos2(rect.left() + 42.0, rect.top() + 30.0), Align2::LEFT_CENTER, label, f_ui(12.5), PRIMARY);
         p.text(pos2(rect.left() + 42.0 + p.layout_no_wrap(label.into(), f_ui(12.5), TEXT).size().x + 16.0, rect.top() + 30.0), Align2::LEFT_CENTER, title.clone(), f_semi(13.5), TEXT2);
 
-        // Cifra grande della velocita'
+        // Cifra grande: velocità di copia oppure percentuale di verifica
         let (big, unit) = if snap.phase == PH_SCAN {
             ("—".to_string(), String::new())
+        } else if verifying {
+            (format!("{:.0}%", verify_frac * 100.0), String::new())
         } else {
             fmt_bytes_speed(sm_speed)
         };
@@ -1375,10 +1399,22 @@ impl CopyFastApp {
         // Meta sotto la cifra
         let meta_line = if snap.phase == PH_SCAN {
             "Sto contando file e dimensioni".to_string()
+        } else if verifying {
+            format!(
+                "{} · {} / {} verificati · {}/{} file",
+                verify_label,
+                fmt_bytes(snap.verify_done.min(snap.total)),
+                fmt_bytes(snap.total),
+                (snap.done_files + snap.failed).min(snap.total_files),
+                snap.total_files
+            )
         } else {
             let pct = if snap.total > 0 { snap.done as f64 / snap.total as f64 * 100.0 } else { 0.0 };
-            let eta = if snap.phase == PH_COPY && !snap.paused {
-                format!(" · {} rimasti", fmt_eta(eta_secs(snap.total.saturating_sub(snap.done), sm_speed)))
+            let eta = if snap.phase == PH_COPY {
+                format!(
+                    " · {}",
+                    eta_text(snap.total.saturating_sub(snap.done), sm_speed, snap.paused)
+                )
             } else {
                 String::new()
             };
@@ -1391,22 +1427,31 @@ impl CopyFastApp {
         let tr = Rect::from_min_max(pos2(rect.right() - 24.0 - 380.0, rect.top() + 24.0), pos2(rect.right() - 24.0, rect.top() + 104.0));
         depth_well(&p, tr.expand(8.0), 12);
         throughput_trace(&p, tr, &self.trace);
-        p.text(pos2(tr.left() + 2.0, tr.bottom() + 16.0), Align2::LEFT_CENTER, "Velocità negli ultimi 30 secondi", f_ui(11.0), MUTED);
+        let trace_caption = if verifying {
+            "Velocità di copia · copia completata"
+        } else {
+            "Velocità negli ultimi 30 secondi"
+        };
+        p.text(pos2(tr.left() + 2.0, tr.bottom() + 16.0), Align2::LEFT_CENTER, trace_caption, f_ui(11.0), MUTED);
 
-        // Barra di avanzamento (interpolata)
-        let frac = sm_frac;
+        // Barra di avanzamento: copia (interpolata) oppure verifica
+        let frac = if verifying { verify_frac } else { sm_frac };
         let bar = Rect::from_min_size(pos2(rect.left() + 28.0, rect.top() + 162.0), vec2(rect.width() - 56.0, 6.0));
-        progress_rect(&p, bar, frac, ORANGE);
+        progress_rect(&p, bar, frac, if verifying { PRIMARY } else { ORANGE });
 
         // Riga bassa: percentuale, saltati/errori, pulsanti
         let by = rect.top() + 186.0;
         p.text(pos2(rect.left() + 28.0, by), Align2::LEFT_CENTER, format!("{:.0}%", frac * 100.0), f_mono(12.0), TEXT);
         let mut tx = rect.left() + 28.0 + 44.0;
-        if snap.phase == PH_COPY && !snap.paused {
-            let eta = fmt_eta(eta_secs(snap.total.saturating_sub(snap.done), sm_speed));
-            let s = format!("restano {}", eta);
-            p.text(pos2(tx, by), Align2::LEFT_CENTER, &s, f_mono(12.0), MUTED);
-            tx += p.layout_no_wrap(s, f_mono(12.0), MUTED).size().x + 16.0;
+        if snap.phase == PH_COPY {
+            let eta = eta_text(snap.total.saturating_sub(snap.done), sm_speed, snap.paused);
+            let eta_col = if snap.paused { PRIMARY } else { MUTED };
+            p.text(pos2(tx, by), Align2::LEFT_CENTER, &eta, f_mono(12.0), eta_col);
+            tx += p.layout_no_wrap(eta, f_mono(12.0), MUTED).size().x + 16.0;
+        } else if verifying {
+            let s = "Verifica BLAKE3 in corso";
+            p.text(pos2(tx, by), Align2::LEFT_CENTER, s, f_mono(12.0), PRIMARY);
+            tx += p.layout_no_wrap(s.into(), f_mono(12.0), PRIMARY).size().x + 16.0;
         }
         if snap.skipped > 0 {
             let s = format!("{} saltati", snap.skipped);
@@ -1429,7 +1474,9 @@ impl CopyFastApp {
             }
             let mut c = ui.new_child(egui::UiBuilder::new().max_rect(pause_rect).layout(egui::Layout::left_to_right(Align::Center)));
             c.set_clip_rect(rect);
-            if btn_icon(&mut c, if snap.paused { "play" } else { "pause" }, pause_label, 30.0, false, true).clicked() {
+            if btn_icon(&mut c, if snap.paused { "play" } else { "pause" }, pause_label, 30.0, false, !verifying).clicked()
+                && !verifying
+            {
                 toggle_pause = true;
             }
         }
@@ -1466,8 +1513,8 @@ impl CopyFastApp {
         let mut rows: Vec<RowView> = Vec::with_capacity(self.queue.len());
         for e in &self.queue {
             let ver = if e.spec.verify == Verify::None { "Senza verifica".to_string() } else { e.spec.verify.label().to_string() };
-            let (frac, line, status, running, paused, done, badge, badge_primary, done_bytes, done_secs) = match &e.state {
-                JobState::Queued => (0.0f32, "In attesa nella coda".to_string(), "In attesa".to_string(), false, false, false, ver, true, 0u64, 0f32),
+            let (frac, line, status, running, paused, done, badge, badge_primary, done_bytes, done_secs, verifying) = match &e.state {
+                JobState::Queued => (0.0f32, "In attesa nella coda".to_string(), "In attesa".to_string(), false, false, false, ver, true, 0u64, 0f32, false),
                 JobState::Running(h) => {
                     let sh = &h.shared;
                     let phase = sh.phase.load(Ordering::Relaxed);
@@ -1476,28 +1523,49 @@ impl CopyFastApp {
                     let raw_speed = sh.speed_bps.load(Ordering::Relaxed) as f64;
                     let raw_frac = if total > 0 { done_b as f32 / total as f32 } else { 0.0 };
                     let (sm_frac, sm_speed) = self.smooth.get(&e.id).copied().unwrap_or((raw_frac, raw_speed));
-                    let frac = if phase == PH_SCAN { 0.0 } else { sm_frac };
                     let paused = h.is_paused();
-                    let line = if phase == PH_SCAN {
-                        format!("{} file, {}", sh.scan_files.load(Ordering::Relaxed), fmt_bytes(sh.scan_bytes.load(Ordering::Relaxed)))
-                    } else if paused {
-                        format!("{:.0}% · {}", frac * 100.0, fmt_bytes(done_b))
+                    let verifying = phase == PH_VERIFY;
+                    let total_files = sh.total_files.load(Ordering::Relaxed);
+                    let done_files_now = sh.done_files.load(Ordering::Relaxed) + sh.failed_files.load(Ordering::Relaxed);
+                    let verify_done = sh.verify_done_bytes.load(Ordering::Relaxed);
+                    let vfrac = if total > 0 {
+                        (verify_done.min(total) as f32 / total as f32).clamp(0.0, 1.0)
+                    } else if total_files > 0 {
+                        (done_files_now.min(total_files) as f32 / total_files as f32).clamp(0.0, 1.0)
                     } else {
-                        format!("{} · {} rimasti", fmt_speed(sm_speed), fmt_eta(eta_secs(total.saturating_sub(done_b), sm_speed)))
+                        0.0
                     };
-                    let status = if paused { "In pausa".to_string() } else { "In corso".to_string() };
-                    (frac, line, status, true, paused, false, ver, true, done_b, 0.0)
+                    let frac = if phase == PH_SCAN { 0.0 } else if verifying { vfrac } else { sm_frac };
+                    let (line, status) = if phase == PH_SCAN {
+                        (
+                            format!("{} file, {}", sh.scan_files.load(Ordering::Relaxed), fmt_bytes(sh.scan_bytes.load(Ordering::Relaxed))),
+                            "Scansione".to_string(),
+                        )
+                    } else if verifying {
+                        (
+                            format!("Verifica {} · {}/{} file", e.spec.verify.label(), done_files_now.min(total_files), total_files),
+                            "Verifica in corso".to_string(),
+                        )
+                    } else if paused {
+                        (format!("In pausa · {}", fmt_bytes(done_b)), "In pausa".to_string())
+                    } else {
+                        let eta = eta_text(total.saturating_sub(done_b), sm_speed, false);
+                        (format!("{} · {}", fmt_speed(sm_speed), eta), "In corso".to_string())
+                    };
+                    (frac, line, status, true, paused, false, ver, true, done_b, 0.0, verifying)
                 }
                 JobState::Done(r) => {
                     let (status, frac, badge, bp) = if r.cancelled {
                         ("Annullato".to_string(), if r.total_bytes > 0 { r.done_bytes as f32 / r.total_bytes as f32 } else { 0.0 }, "Annullato".to_string(), false)
                     } else if r.failed_files > 0 || !r.errors.is_empty() {
                         ("Completato con errori".to_string(), 1.0, "Errori".to_string(), false)
+                    } else if r.verify != Verify::None {
+                        ("Verifica superata".to_string(), 1.0, "Verifica superata".to_string(), true)
                     } else {
-                        ("Completato".to_string(), 1.0, "Integrità OK".to_string(), false)
+                        ("Completato".to_string(), 1.0, "Completato".to_string(), true)
                     };
                     let line = fmt_eta(r.active.as_secs_f64());
-                    (frac, line, status, false, false, true, badge, bp, r.done_bytes, r.active.as_secs_f32())
+                    (frac, line, status, false, false, true, badge, bp, r.done_bytes, r.active.as_secs_f32(), false)
                 }
             };
             rows.push(RowView {
@@ -1512,6 +1580,7 @@ impl CopyFastApp {
                 done_secs,
                 running,
                 paused,
+                verifying,
                 done,
                 badge,
                 badge_primary,
@@ -1660,21 +1729,32 @@ impl CopyFastApp {
                 } else {
                     ("close", "Rimuovi")
                 };
-                let bresp = ui.interact(btn, ui.scope_id().with(("qbtn", row.id)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
-                let bhover = e > 0.9 && bresp.hovered();
+                let interactive = !(row.running && row.verifying);
+                let bresp = ui.interact(
+                    btn,
+                    ui.scope_id().with(("qbtn", row.id)),
+                    if interactive { Sense::click() } else { Sense::hover() },
+                );
+                let bresp = if interactive {
+                    bresp.on_hover_cursor(CursorIcon::PointingHand)
+                } else {
+                    bresp
+                };
+                let bhover = e > 0.9 && interactive && bresp.hovered();
                 let bpressed = bhover && ui.input(|i| i.pointer.primary_down());
                 let bdy = if bpressed { 1.0 } else if bhover { -1.0 } else { 0.0 };
                 let btnv = btn.translate(vec2(0.0, bdy));
                 p.rect_filled(btnv, CornerRadius::same(18), fade(if bhover { SURFACE_HIGHEST } else { SURFACE_HI }, e));
-                draw_icon_at(&p, kind, btnv.center(), fade(if bhover { PRIMARY } else { TEXT2 }, e), 16.0);
-                if e > 0.9 && bresp.clicked() {
+                let icol = if !interactive { TEXT2.gamma_multiply(0.45) } else if bhover { PRIMARY } else { TEXT2 };
+                draw_icon_at(&p, kind, btnv.center(), fade(icol, e), 16.0);
+                if e > 0.9 && interactive && bresp.clicked() {
                     if row.running {
                         act_pause = Some(row.id);
                     } else {
                         act_remove = Some(row.id);
                     }
                 }
-                if bhover {
+                if bhover && interactive {
                     show_hint(ui, btn, label_txt);
                 }
                 let rx = bx - 26.0;
@@ -1684,7 +1764,12 @@ impl CopyFastApp {
                     p.text(pos2(rx, rr.top() + 50.0), Align2::RIGHT_CENTER, format!("{:.0}% · {}", row.frac * 100.0, row.status.clone()), f_mono(11.0), fade(TEXT2, e));
                 } else if row.done {
                     p.text(pos2(rx, rr.top() + 30.0), Align2::RIGHT_CENTER, fmt_bytes(row.done_bytes), f_mono(12.0), fade(TEXT, e));
-                    p.text(pos2(rx, rr.top() + 50.0), Align2::RIGHT_CENTER, format!("Completato in {}", fmt_eta(row.done_secs as f64)), f_mono(11.0), fade(MUTED, e));
+                    let timing = if row.status == "Verifica superata" || row.status == "Completato" {
+                        format!("{} in {}", row.status, fmt_eta(row.done_secs as f64))
+                    } else {
+                        row.status.clone()
+                    };
+                    p.text(pos2(rx, rr.top() + 50.0), Align2::RIGHT_CENTER, timing, f_mono(11.0), fade(MUTED, e));
                 } else {
                     p.text(pos2(rx, rr.top() + 30.0), Align2::RIGHT_CENTER, "In attesa", f_mono(12.0), fade(TEXT2, e));
                 }
@@ -1778,10 +1863,16 @@ impl CopyFastApp {
             Some(x) => (x.0.clone(), x.1.clone()),
             None => return,
         };
+        let verified_ok = r.verify != Verify::None
+            && !r.cancelled
+            && r.failed_files == 0
+            && r.errors.is_empty();
         let (status, col) = if r.cancelled {
             ("Annullato", PRIMARY)
         } else if r.failed_files > 0 || !r.errors.is_empty() {
             ("Completato con errori", ERROR_FG)
+        } else if verified_ok {
+            ("Verifica superata", POS)
         } else {
             ("Completato", POS)
         };
@@ -1824,6 +1915,23 @@ impl CopyFastApp {
             p.text(pos2(x + 4.0, rect.top() + 70.0), Align2::LEFT_TOP, val.clone(), f_mono(18.0), fade(if i == 3 { PRIMARY } else { TEXT }, a));
             x += cell_w;
         }
+    }
+}
+
+/// Piccolo arco rotante per la fase di verifica (animato dal tempo della GUI).
+fn draw_spinner(p: &egui::Painter, c: egui::Pos2, r: f32, angle: f32, color: Color32) {
+    let segs = 16;
+    for i in 0..segs {
+        let a0 = angle + i as f32 * 0.32;
+        let a1 = a0 + 0.32;
+        let alpha = ((i as f32 + 1.0) / segs as f32).clamp(0.12, 1.0);
+        p.line_segment(
+            [
+                c + vec2(a0.cos() * r, a0.sin() * r),
+                c + vec2(a1.cos() * r, a1.sin() * r),
+            ],
+            Stroke::new(2.0, color.gamma_multiply(alpha)),
+        );
     }
 }
 
@@ -1993,6 +2101,8 @@ impl eframe::App for CopyFastApp {
                 let done = sh.done_bytes.load(Ordering::Relaxed).min(total.max(1));
                 let frac_true = if total > 0 { done as f32 / total as f32 } else { 0.0 };
                 let sp_true = sh.speed_bps.load(Ordering::Relaxed) as f64;
+                let phase_now = sh.phase.load(Ordering::Relaxed);
+                let paused_now = h.is_paused();
                 let e = self.smooth.entry(id).or_insert((0.0, sp_true));
                 let k = 1.0 - (-dt * 9.0).exp();
                 e.0 += (frac_true - e.0) * k;
@@ -2004,7 +2114,10 @@ impl eframe::App for CopyFastApp {
                 if (sp_true - e.1).abs() <= sp_true.abs() * 0.002 + 1.0 {
                     e.1 = sp_true;
                 }
-                if self.trace_at.elapsed() >= Duration::from_millis(200) {
+                if self.trace_at.elapsed() >= Duration::from_millis(200)
+                    && phase_now == PH_COPY
+                    && !paused_now
+                {
                     self.trace_at = Instant::now();
                     let v = sp_true as f32;
                     if self.trace.len() >= TRACE_MAX {

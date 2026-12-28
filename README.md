@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/TakaG95/copyfast/releases/latest"><img src="https://img.shields.io/badge/Scarica-v1.0.4-F46A12?style=for-the-badge&logo=windows&logoColor=white" alt="Scarica v1.0.4"></a>
+  <a href="https://github.com/TakaG95/copyfast/releases/latest"><img src="https://img.shields.io/badge/Scarica-v1.0.5-F46A12?style=for-the-badge&logo=windows&logoColor=white" alt="Scarica v1.0.5"></a>
   <a href="#per-sviluppatori-e-utenti-avanzati"><img src="https://img.shields.io/badge/Compila-cargo%20build-F46A12?style=for-the-badge&logo=rust&logoColor=white" alt="Compila con Cargo"></a>
 </p>
 
@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/Rust-stable-orange?logo=rust&logoColor=white" alt="Rust">
   <img src="https://img.shields.io/badge/GUI-egui%20%2F%20eframe-FFB693" alt="egui / eframe">
   <img src="https://img.shields.io/badge/portable-un%20solo%20exe-2EA043" alt="Portable: un solo exe">
-  <img src="https://img.shields.io/badge/versione-1.0.4-F46A12" alt="Versione 1.0.4">
+  <img src="https://img.shields.io/badge/versione-1.0.5-F46A12" alt="Versione 1.0.5">
   <img src="https://img.shields.io/badge/licenza-uso%20personale%20libero-8A94A6" alt="Licenza: uso personale libero">
 </p>
 
@@ -35,6 +35,8 @@ Italiano · [English version](#english-version)
 | [![Trasferimento in corso con velocità, grafico, barra e indicazione Stand-by bloccato](docs/screenshots/03-trasferimento.png)](docs/screenshots/03-trasferimento.png) | [![Riepilogo finale e coda con verifica superata](docs/screenshots/04-completato.png)](docs/screenshots/04-completato.png) |
 | **In pausa: stand-by ancora bloccato** | **Annullato: blocco rilasciato** |
 | [![Copia in pausa con l'indicazione Stand-by bloccato](docs/screenshots/05-standby-pausa.png)](docs/screenshots/05-standby-pausa.png) | [![Copia annullata senza blocco stand-by](docs/screenshots/06-annullato.png)](docs/screenshots/06-annullato.png) |
+| **Verifica in corso** | **Verifica superata** |
+| [![Verifica in corso, attendere... con avanzamento e percentuale](docs/screenshots/07-verifica.png)](docs/screenshots/07-verifica.png) | [![Riepilogo finale con Verifica superata](docs/screenshots/04-completato.png)](docs/screenshots/04-completato.png) |
 
 Clicca su una schermata per aprirla a dimensione piena.
 
@@ -42,13 +44,19 @@ Clicca su una schermata per aprirla a dimensione piena.
 
 ## Scarica
 
-- **Ultima versione:** [CopyFast v1.0.4 — `copyfast.exe`](https://github.com/TakaG95/copyfast/releases/latest) + `SHA256SUMS.txt`
+- **Ultima versione:** [CopyFast v1.0.5 — `copyfast.exe`](https://github.com/TakaG95/copyfast/releases/latest) + `SHA256SUMS.txt`
 - **Nel repository:** [`dist/copyfast.exe`](dist/copyfast.exe) (circa 10,9 MB, portable)
-- **SHA-256 di `dist/copyfast.exe` (v1.0.4):** `6b07595a8c1f4a516887ac407b0b2d5f19ba7c400c7bd2dedc95ede2294194f3`
+- **SHA-256 di `dist/copyfast.exe` (v1.0.5):** `2f5ec503a36333838005fc89a080ec07f7afcb191b6be8ca21525f744eeb1b33`
 
 Doppio clic su `copyfast.exe` senza argomenti: si apre la finestra. Non serve installare nulla: funziona da qualsiasi cartella, chiavetta USB o disco esterno.
 
 La firma del file è **self-signed** (un certificato locale, non di un'autorità pubblica): Windows SmartScreen può mostrare un avviso al primo avvio. Dettagli nella sezione [Per sviluppatori e utenti avanzati](#per-sviluppatori-e-utenti-avanzati).
+
+### Novità della v1.0.5 (28/12/2026)
+
+- **Percorsi lunghi oltre 260 caratteri**: il prefisso `\\?\` (o `\\?\UNC\`) viene applicato in modo centralizzato a sorgenti e destinazioni dopo la normalizzazione (percorsi relativi, `/` → `\`, spazi e punti finali), e vale per scansione, rinomina, cancellazione, verifica, ripresa, file `.copyfast.part`, cartelle create e percorsi PC → PC. Autotest con percorso oltre 300 caratteri in copia, rinomina finale e verifica.
+- **Verifica in corso**: durante la verifica la finestra mostra «Verifica in corso, attendere...» con indicatore animato, barra, percentuale e byte/file verificati; a fine verifica diventa «Verifica superata».
+- **Tempo rimanente più stabile**: media mobile sugli ultimi 3 secondi aggiornata ogni 500 ms, arrotondamento leggibile (`45 s`, `2 min 5 s`, `1 h 02 min`), «In pausa» o «Calcolo...» quando la velocità è ferma o troppo bassa, e nessun tempo di copia durante la verifica.
 
 ---
 
@@ -60,7 +68,10 @@ La firma del file è **self-signed** (un certificato locale, non di un'autorità
 - **Spostamento sicuro**: copia, verifica e solo se tutto è riuscito cancella la sorgente. Se qualcosa va storto, la sorgente resta intatta. Alla fine rimuove le cartelle sorgente vuote.
 - **Ripresa**: se annulli un trasferimento o qualcosa va storto, rilanciando lo stesso trasferimento riparte dal punto esatto in cui era rimasto e salta i file già copiati e identici.
 - **Errori senza blocchi**: un file bloccato o non leggibile non ferma gli altri; viene ritentato e, se serve, elencato nel riepilogo finale.
-- **Cartelle, file singoli, più sorgenti**: copia ricorsiva, conserva la data di modifica, crea anche le cartelle vuote, salta i collegamenti simbolici, supporta percorsi lunghi oltre 260 caratteri.
+- **Cartelle, file singoli, più sorgenti**: copia ricorsiva, conserva la data di modifica, crea anche le cartelle vuote, salta i collegamenti simbolici.
+- **Percorsi lunghi oltre 260 caratteri**: prefisso `\\?\`/`\\?\UNC\` applicato a sorgente e destinazione in scansione, copia, rinomina finale, cancellazione, verifica, ripresa, `.copyfast.part`, cartelle create e PC → PC; i percorsi vengono normalizzati prima (relativi, `/` → `\`, spazi finali).
+- **Verifica in corso chiara**: durante la rilettura compare «Verifica in corso, attendere...» con indicatore animato, barra, percentuale e byte/file verificati; a fine verifica diventa «Verifica superata».
+- **Tempo rimanente stabile**: media mobile sugli ultimi 3 secondi (aggiornata ogni 500 ms), formato leggibile e arrotondato; «In pausa» o «Calcolo...» se la velocità crolla o è troppo bassa; in verifica il tempo di copia non viene mostrato.
 - **Preset di velocità**: combinazioni pronte di thread e buffer (Risparmio risorse, Bilanciato, Veloce, Massima velocità) da scegliere con un clic; i valori restano modificabili a mano.
 - **Consigli per il tuo PC**: all'avvio CopyFast legge processore, RAM e tipo di disco di sorgente e destinazione, e indica il preset più adatto con un badge "Consigliato per il tuo PC".
 - **Finestra semplice**: tema scuro "Moderno" con accento arancio, coda di trasferimenti, velocità in grande, grafico degli ultimi 30 secondi, dettaglio per thread, pausa/riprendi, annulla, riepilogo finale con errori. Puoi anche trascinare file e cartelle nella finestra.
@@ -312,6 +323,8 @@ Author: **TakaDev** · License: free personal use
 | [![Transfer in progress with speed, graph, progress bar and Stand-by blocked indicator](docs/screenshots/03-trasferimento.png)](docs/screenshots/03-trasferimento.png) | [![Final summary and queue with verification passed](docs/screenshots/04-completato.png)](docs/screenshots/04-completato.png) |
 | **Paused: stand-by still blocked** | **Cancelled: block released** |
 | [![Paused copy with the Stand-by blocked indicator](docs/screenshots/05-standby-pausa.png)](docs/screenshots/05-standby-pausa.png) | [![Cancelled copy without the stand-by block](docs/screenshots/06-annullato.png)](docs/screenshots/06-annullato.png) |
+| **Verification in progress** | **Verification passed** |
+| [![Verification in progress, please wait... with progress and percentage](docs/screenshots/07-verifica.png)](docs/screenshots/07-verifica.png) | [![Final summary with Verification passed](docs/screenshots/04-completato.png)](docs/screenshots/04-completato.png) |
 
 Click a screenshot to open it at full size.
 
@@ -319,13 +332,19 @@ Click a screenshot to open it at full size.
 
 ## Download
 
-- **Latest version:** [CopyFast v1.0.4 — `copyfast.exe`](https://github.com/TakaG95/copyfast/releases/latest) + `SHA256SUMS.txt`
+- **Latest version:** [CopyFast v1.0.5 — `copyfast.exe`](https://github.com/TakaG95/copyfast/releases/latest) + `SHA256SUMS.txt`
 - **In the repository:** [`dist/copyfast.exe`](dist/copyfast.exe) (about 10.9 MB, portable)
-- **SHA-256 of `dist/copyfast.exe` (v1.0.4):** `6b07595a8c1f4a516887ac407b0b2d5f19ba7c400c7bd2dedc95ede2294194f3`
+- **SHA-256 of `dist/copyfast.exe` (v1.0.5):** `2f5ec503a36333838005fc89a080ec07f7afcb191b6be8ca21525f744eeb1b33`
 
 Double-click `copyfast.exe` with no arguments to open the window. You do not need to install anything: it runs from any folder, USB drive or external disk.
 
 The file signature is **self-signed** (a local certificate, not from a public authority): Windows SmartScreen may show a warning at the first start. Details in the section [For developers and advanced users](#for-developers-and-advanced-users).
+
+### What's new in v1.0.5 (28/12/2026)
+
+- **Long paths over 260 characters**: the `\\?\` (or `\\?\UNC\`) prefix is applied centrally to sources and destinations after normalization (relative paths, `/` → `\`, trailing spaces and dots), and covers scan, rename, delete, verification, resume, `.copyfast.part` files, created folders and PC → PC paths. Autotest with a path over 300 characters for copy, final rename and verification.
+- **Verification in progress**: during verification the window shows “Verification in progress, please wait...” with an animated indicator, bar, percentage and verified bytes/files; at the end it becomes “Verification passed”.
+- **Steadier time remaining**: moving average over the last 3 seconds updated every 500 ms, readable rounding (`45 s`, `2 min 5 s`, `1 h 02 min`), “Paused” or “Calculating...” when speed stops or is too low, and no copy time during verification.
 
 ---
 
@@ -337,7 +356,10 @@ The file signature is **self-signed** (a local certificate, not from a public au
 - **Safe move**: copy, verify and delete the source only if everything succeeded. If something goes wrong, the source stays intact. At the end it removes empty source folders.
 - **Resume**: if you cancel a transfer or something goes wrong, running the same transfer again resumes from the exact point where it stopped and skips files that are already copied and identical.
 - **Errors without blocks**: a locked or unreadable file does not stop the others; it is retried and, if needed, listed in the final summary.
-- **Folders, single files, multiple sources**: recursive copy, keeps the modification date, creates empty folders too, skips symbolic links, supports long paths over 260 characters.
+- **Folders, single files, multiple sources**: recursive copy, keeps the modification date, creates empty folders too, skips symbolic links.
+- **Long paths over 260 characters**: `\\?\`/`\\?\UNC\` prefix applied to source and destination in scan, copy, final rename, delete, verification, resume, `.copyfast.part`, created folders and PC → PC; paths are normalized first (relative, `/` → `\`, trailing spaces).
+- **Clear verification in progress**: while reading back, the window shows “Verification in progress, please wait...” with an animated indicator, bar, percentage and verified bytes/files; at the end it becomes “Verification passed”.
+- **Steady time remaining**: moving average over the last 3 seconds (updated every 500 ms), readable rounded format; “Paused” or “Calculating...” when speed drops or is too low; copy time is not shown during verification.
 - **Speed presets**: ready-made combinations of threads and buffer (Resource saving, Balanced, Fast, Maximum speed) to pick with one click; the values stay editable by hand.
 - **Advice for your PC**: at startup CopyFast reads the CPU, RAM and disk type of source and destination, and shows the best preset with a "Recommended for your PC" badge.
 - **Simple window**: dark "Modern" theme with an orange accent, transfer queue, large speed value, graph of the last 30 seconds, per-thread detail, pause/resume, cancel, final summary with errors. You can also drag files and folders into the window.

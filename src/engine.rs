@@ -1,5 +1,6 @@
 //! Motore di copia/spostamento: scansione, copia parallela, verifica hash, ripresa, annullamento.
 
+use std::collections::VecDeque;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -34,6 +35,7 @@ pub const PH_COPY: u8 = 1;
 pub const PH_CLEANUP: u8 = 2;
 pub const PH_DONE: u8 = 3;
 pub const PH_CANCELLED: u8 = 4;
+pub const PH_VERIFY: u8 = 5;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
@@ -375,20 +377,49 @@ pub fn hash_file(path: &Path, verify: Verify, buf_size: usize) -> std::io::Resul
 
 // ---------------------------------------------------------------- percorsi
 
+/// Normalizza i separatori (`/` -> `\`) e toglie spazi e punti finali dai
+/// componenti, come fa Windows sui percorsi normali. È importante farlo PRIMA
+/// di aggiungere `\\?\`: in modalità estesa Windows non normalizza più nulla.
+fn normalize_components(p: &Path) -> PathBuf {
+    use std::path::Component;
+    let raw = p.to_string_lossy().replace('/', "\\");
+    let mut out = PathBuf::new();
+    for comp in Path::new(&raw).components() {
+        match comp {
+            Component::Normal(part) => {
+                let s = part.to_string_lossy();
+                let trimmed = s.trim_end_matches(|c| c == ' ' || c == '.');
+                if !trimmed.is_empty() {
+                    out.push(trimmed);
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    if out.as_os_str().is_empty() {
+        p.to_path_buf()
+    } else {
+        out
+    }
+}
+
 /// Converte un percorso nel formato esteso di Windows (`\\?\...`) per supportare
-/// percorsi oltre i 260 caratteri.
+/// percorsi oltre i 260 caratteri. Normalizza prima relative, `/` e spazi finali.
 pub fn to_ext(p: &Path) -> PathBuf {
     let s = p.to_string_lossy();
     if s.starts_with(r"\\?\") {
         return p.to_path_buf();
     }
-    let abs = match std::path::absolute(p) {
-        Ok(a) => a,
-        Err(_) => return p.to_path_buf(),
+    let norm = normalize_components(p);
+    let abs = match std::path::absolute(&norm) {
+        Ok(a) => normalize_components(&a),
+        Err(_) => norm,
     };
     let a = abs.to_string_lossy();
     if let Some(rest) = a.strip_prefix(r"\\") {
         PathBuf::from(format!(r"\\?\UNC\{}", rest))
+    } else if a.starts_with(r"\\?\") {
+        abs
     } else {
         PathBuf::from(format!(r"\\?\{}", a))
     }
@@ -407,10 +438,7 @@ pub fn clean(p: &Path) -> PathBuf {
 }
 
 pub fn abs_clean(p: &Path) -> PathBuf {
-    match std::path::absolute(p) {
-        Ok(a) => clean(&a),
-        Err(_) => clean(p),
-    }
+    clean(&to_ext(p))
 }
 
 fn same_path(a: &Path, b: &Path) -> bool {
@@ -462,6 +490,8 @@ pub struct Shared {
     pub scan_files: AtomicU64,
     pub scan_bytes: AtomicU64,
     pub speed_bps: AtomicU64,
+    /// Byte riletti e verificati sui file già scritti (fase di verifica).
+    pub verify_done_bytes: AtomicU64,
     pub elapsed_ms: AtomicU64,
     pub failed: Mutex<Vec<(String, String)>>,
     /// File in corso per ogni thread (slot = indice del thread).
@@ -484,6 +514,7 @@ impl Shared {
             scan_files: AtomicU64::new(0),
             scan_bytes: AtomicU64::new(0),
             speed_bps: AtomicU64::new(0),
+            verify_done_bytes: AtomicU64::new(0),
             elapsed_ms: AtomicU64::new(0),
             failed: Mutex::new(Vec::new()),
             active: Mutex::new(Vec::new()),
@@ -498,6 +529,8 @@ pub struct Hooks {
     pub pause_at: Option<(u64, u64)>,
     /// annulla dopo N byte copiati
     pub cancel_at: Option<u64>,
+    /// Solo per i test: attesa per ogni blocco durante la verifica.
+    pub verify_sleep_ms: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -769,18 +802,35 @@ fn slot_add(shared: &Shared, slot: usize, n: u64) {
     }
 }
 
-fn hash_into_file(path: &Path, hasher: &mut Hasher, buf: &mut [u8]) -> Result<u64, CopyErr> {
+fn hash_into_file(
+    path: &Path,
+    hasher: &mut Hasher,
+    buf: &mut [u8],
+    shared: &Shared,
+    hooks: &Hooks,
+) -> Result<u64, CopyErr> {
     let mut f = open_read(path).map_err(fail_io)?;
     let mut total = 0u64;
     loop {
+        if shared.cancel.load(Relaxed) {
+            shared.verify_done_bytes.fetch_sub(total, Relaxed);
+            return Err(CopyErr::Cancelled);
+        }
         let n = match f.read(buf) {
             Ok(0) => break,
             Ok(n) => n,
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(fail_io(e)),
+            Err(e) => {
+                shared.verify_done_bytes.fetch_sub(total, Relaxed);
+                return Err(fail_io(e));
+            }
         };
         hasher.update(&buf[..n]);
         total += n as u64;
+        shared.verify_done_bytes.fetch_add(n as u64, Relaxed);
+        if hooks.verify_sleep_ms > 0 {
+            std::thread::sleep(Duration::from_millis(hooks.verify_sleep_ms));
+        }
     }
     Ok(total)
 }
@@ -942,7 +992,7 @@ fn try_copy_file(
     if let Some(h) = hasher {
         let src_hash = h.finish();
         let mut dst_hasher = Hasher::new(spec.verify).unwrap();
-        let dst_len = match hash_into_file(&part_ext, &mut dst_hasher, buf) {
+        let dst_len = match hash_into_file(&part_ext, &mut dst_hasher, buf, shared, &spec.hooks) {
             Ok(n) => n,
             Err(CopyErr::Failed(e)) => {
                 let _ = remove_file_retry(&part_ext, Some(shared));
@@ -956,6 +1006,11 @@ fn try_copy_file(
         };
         let dst_hash = dst_hasher.finish();
         if dst_len != size || src_hash != dst_hash {
+            // La verifica di questo tentativo non è valida: riazzera i byte
+            // verificati così un eventuale nuovo tentativo riparte da zero.
+            shared
+                .verify_done_bytes
+                .fetch_sub(dst_len.min(size), Relaxed);
             let _ = remove_file_retry(&part_ext, Some(shared));
             return Err(CopyErr::Failed(format!(
                 "Verifica {} fallita: il file copiato non corrisponde alla sorgente (sorgente: {} byte, hash {}; copia: {} byte, hash {}). Il file temporaneo è stato rimosso.",
@@ -1130,9 +1185,10 @@ fn run_job(spec: &JobSpec, shared: &Arc<Shared>) -> JobReport {
                 alive.fetch_sub(1, Relaxed);
             }
         }
-        // Monitor: velocità (media mobile), tempo attivo, hook di test.
-        let mut last_done = shared.done_bytes.load(Relaxed);
-        let mut last_t = Instant::now();
+        // Monitor: velocità (media mobile sugli ultimi 3 s, aggiornata ogni 500 ms),
+        // tempo attivo, fase di verifica e hook di test.
+        let mut speed_samples: VecDeque<(Instant, u64)> = VecDeque::new();
+        let mut last_speed_update = Instant::now() - Duration::from_secs(1);
         let mut paused_acc = Duration::ZERO;
         let mut paused_start: Option<Instant> = None;
         let mut hook_pause_done = false;
@@ -1153,34 +1209,56 @@ fn run_job(spec: &JobSpec, shared: &Arc<Shared>) -> JobReport {
                 if paused_start.is_none() {
                     paused_start = Some(now);
                 }
+                speed_samples.clear();
             } else if let Some(ps) = paused_start.take() {
                 paused_acc += now - ps;
+                speed_samples.clear();
             }
             let done = shared.done_bytes.load(Relaxed);
-            let dt = now.duration_since(last_t).as_secs_f64();
-            if dt >= 0.2 {
-                let inst = if paused || paused_start.is_some() {
-                    0.0
-                } else {
-                    done.saturating_sub(last_done) as f64 / dt
-                };
-                let prev = shared.speed_bps.load(Relaxed) as f64;
-                let sp = if prev <= 0.0 { inst } else { prev * 0.6 + inst * 0.4 };
-                shared.speed_bps.store(sp as u64, Relaxed);
-                last_done = done;
-                last_t = now;
-                shared
-                    .elapsed_ms
-                    .store((now.duration_since(wall_start) - paused_acc).as_millis() as u64, Relaxed);
+            // Tutti i byte sono stati copiati ma i worker stanno ancora
+            // rileggendo i file per la verifica: passa alla fase dedicata.
+            if spec.verify != Verify::None
+                && total_bytes > 0
+                && done >= total_bytes
+                && shared.phase.load(Relaxed) == PH_COPY
+            {
+                shared.phase.store(PH_VERIFY, Relaxed);
+                shared.speed_bps.store(0, Relaxed);
             }
+            if !paused {
+                speed_samples.push_back((now, done));
+                while speed_samples.len() > 1
+                    && now.duration_since(speed_samples.front().unwrap().0)
+                        > Duration::from_secs(3)
+                {
+                    speed_samples.pop_front();
+                }
+            }
+            if now.duration_since(last_speed_update) >= Duration::from_millis(500) {
+                last_speed_update = now;
+                if paused || shared.phase.load(Relaxed) == PH_VERIFY {
+                    shared.speed_bps.store(0, Relaxed);
+                } else if let Some(&(t0, b0)) = speed_samples.front() {
+                    let span = now.duration_since(t0).as_secs_f64();
+                    if span >= 0.5 {
+                        let sp = done.saturating_sub(b0) as f64 / span;
+                        shared.speed_bps.store(sp as u64, Relaxed);
+                    }
+                } else {
+                    shared.speed_bps.store(0, Relaxed);
+                }
+            }
+            shared
+                .elapsed_ms
+                .store((now.duration_since(wall_start) - paused_acc).as_millis() as u64, Relaxed);
             if let Some((at_bytes, ms)) = spec.hooks.pause_at {
                 if !hook_pause_done && done >= at_bytes && done < total_bytes {
                     hook_pause_done = true;
                     shared.pause.store(true, Relaxed);
                     std::thread::sleep(Duration::from_millis(ms));
                     shared.pause.store(false, Relaxed);
-                    last_done = shared.done_bytes.load(Relaxed);
-                    last_t = Instant::now();
+                    speed_samples.clear();
+                    last_speed_update = Instant::now() - Duration::from_secs(1);
                 }
             }
             if let Some(at) = spec.hooks.cancel_at {
@@ -1556,5 +1634,127 @@ mod tests {
         assert!(!src_m.exists(), "la sorgente spostata deve sparire");
         assert!(dst_m.exists());
         assert!(!part_path(&dst_m).exists());
+    }
+
+    #[test]
+    fn to_ext_normalizes_slashes_relative_and_trailing_spaces() {
+        assert_eq!(
+            to_ext(Path::new("C:/pippo/gamma ")),
+            PathBuf::from(r"\\?\C:\pippo\gamma")
+        );
+        assert_eq!(
+            to_ext(Path::new(r"\\server\share\dir ")),
+            PathBuf::from(r"\\?\UNC\server\share\dir")
+        );
+        let rel = to_ext(Path::new("cartella/file.bin"));
+        let s = rel.to_string_lossy();
+        assert!(
+            s.starts_with(r"\\?\") && s.ends_with(r"\cartella\file.bin"),
+            "percorso relativo normalizzato: {}",
+            s
+        );
+    }
+
+    #[test]
+    fn long_path_beyond_300_chars_copy_verify_and_final_rename() {
+        let _lock = crate::power::TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let t = TempTree::new("long_path");
+        let mut src_dir = t.path.join("sorgente");
+        for i in 0..8 {
+            src_dir.push(format!("cartella_livello_{:02}_lunga", i));
+        }
+        let fname = format!("{}termine.bin", "nome_file_molto_lungo_".repeat(3));
+        let src = src_dir.join(&fname);
+        let mut dst_root = t.path.join("destinazione");
+        for i in 0..8 {
+            dst_root.push(format!("destinazione_livello_{:02}_lunga", i));
+        }
+        assert!(
+            src.to_string_lossy().len() > 300,
+            "sorgente troppo corta: {}",
+            src.to_string_lossy().len()
+        );
+        assert!(
+            dst_root.to_string_lossy().len() > 300,
+            "destinazione troppo corta: {}",
+            dst_root.to_string_lossy().len()
+        );
+        // Input con barre in stile Unix e spazi finali: il motore deve
+        // normalizzarli prima di applicare il prefisso esteso.
+        let messy_src = PathBuf::from(format!("{}   ", src.to_string_lossy().replace('\\', "/")));
+        let messy_dest = PathBuf::from(format!(
+            "{}   ",
+            dst_root.to_string_lossy().replace('\\', "/")
+        ));
+        write_pattern(&to_ext(&src), 512 * 1024, 31);
+
+        let mut spec = base_spec(&messy_src, &messy_dest, Verify::Blake3);
+        spec.buffer_bytes = 128 * 1024;
+        let shared = new_shared();
+        let report = run_job_blocking(&spec, &shared);
+
+        assert_eq!(report.failed_files, 0, "errori: {:?}", report.errors);
+        assert_eq!(report.done_files, 1);
+        let dst = dst_root.join(&fname);
+        assert!(
+            dst.to_string_lossy().len() > 300,
+            "destinazione finale troppo corta: {}",
+            dst.to_string_lossy().len()
+        );
+        let md = fs::metadata(to_ext(&dst)).expect("file finale lungo non trovato");
+        assert_eq!(md.len(), 512 * 1024);
+        let (h_src, _) = hash_file(&src, Verify::Blake3, 128 * 1024).unwrap();
+        let (h_dst, _) = hash_file(&dst, Verify::Blake3, 128 * 1024).unwrap();
+        assert_eq!(h_src, h_dst);
+        assert!(
+            !to_ext(&part_path(&dst)).exists(),
+            "il file temporaneo .copyfast.part non deve restare"
+        );
+        assert_eq!(shared.verify_done_bytes.load(Relaxed), 512 * 1024);
+    }
+
+    #[test]
+    fn verification_phase_reports_progress() {
+        let _lock = crate::power::TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let t = TempTree::new("verify_phase");
+        let src = t.path.join("grande.bin");
+        let dst_dir = t.path.join("dst");
+        fs::create_dir_all(&dst_dir).unwrap();
+        let size = 8 * 1024 * 1024u64;
+        write_pattern(&src, size as usize, 41);
+        let mut spec = base_spec(&src, &dst_dir, Verify::Blake3);
+        spec.buffer_bytes = 256 * 1024;
+        spec.hooks.verify_sleep_ms = 25;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handle = spawn_job(spec, move |rep| {
+            let _ = tx.send(rep);
+        });
+        let mut saw_verify = false;
+        let mut saw_partial = false;
+        let mut report = None;
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < deadline {
+            if handle.shared.phase.load(Relaxed) == PH_VERIFY {
+                saw_verify = true;
+                let v = handle.shared.verify_done_bytes.load(Relaxed);
+                if v > 0 && v < size {
+                    saw_partial = true;
+                }
+            }
+            if let Ok(rep) = rx.try_recv() {
+                report = Some(rep);
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let report = report.expect("lavoro non completato entro il tempo");
+        assert_eq!(report.failed_files, 0, "errori: {:?}", report.errors);
+        assert!(saw_verify, "fase PH_VERIFY mai osservata");
+        assert!(saw_partial, "avanzamento della verifica mai osservato");
+        assert_eq!(handle.shared.verify_done_bytes.load(Relaxed), size);
     }
 }
