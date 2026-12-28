@@ -27,6 +27,7 @@ use crate::engine::{
     self, JobHandle, JobReport, JobSpec, Mode, SpeedPreset, Verify, PH_CLEANUP, PH_COPY, PH_SCAN,
 };
 use crate::hw;
+use crate::power;
 use crate::util::{eta_secs, fmt_bytes, fmt_eta, fmt_speed};
 use crate::ui_kit::*;
 
@@ -352,6 +353,8 @@ pub struct CopyFastApp {
     smooth: HashMap<usize, (f32, f64)>,
     toast: Option<Toast>,
     ghosts: Vec<Ghost>,
+    // Blocco stand-by attivo finché c'è un trasferimento in corso.
+    sleep: Option<power::SleepGuard>,
     // hardware rilevato all'avvio e cache del tipo di disco per volume (es. "D:")
     hw: hw::Hardware,
     disk_cache: HashMap<String, hw::DiskKind>,
@@ -403,6 +406,7 @@ impl CopyFastApp {
             smooth: HashMap::new(),
             toast: None,
             ghosts: Vec::new(),
+            sleep: None,
             hw: hw::detect(),
             disk_cache: HashMap::new(),
         }
@@ -645,6 +649,26 @@ impl CopyFastApp {
         let status_txt = if t > 0.5 { "Trasferimento attivo" } else { "Motore pronto" };
         rp.text(pos2(st_rect.left() + 28.0, st_rect.center().y), Align2::LEFT_CENTER, status_txt, f_mono(11.5), mix(TEXT, TEXT2, t));
         ui.interact(st_rect, ui.scope_id().with("engine-status"), Sense::hover());
+        // Pillola "Stand-by bloccato" accanto allo stato motore, se c'è spazio.
+        if power::is_blocked() {
+            let sb_txt = "Stand-by bloccato";
+            let sb_font = f_mono(11.0);
+            let sb_tw = rp.layout_no_wrap(sb_txt.into(), sb_font.clone(), TEXT2).size().x;
+            let sb_w = sb_tw + 46.0;
+            let sb_right = st_rect.left() - 8.0;
+            let sb_rect = Rect::from_min_size(pos2(sb_right - sb_w, st_rect.top()), vec2(sb_w, 30.0));
+            if sb_rect.left() >= pill_rect.right() + 8.0 {
+                depth_pill(&rp, sb_rect, SURFACE_LOW);
+                status_dot(&rp, pos2(sb_rect.left() + 16.0, sb_rect.center().y), POS, 3.3);
+                rp.text(
+                    pos2(sb_rect.left() + 28.0, sb_rect.center().y),
+                    Align2::LEFT_CENTER,
+                    sb_txt,
+                    sb_font,
+                    TEXT2,
+                );
+            }
+        }
     }
 
 }
@@ -1531,6 +1555,31 @@ impl CopyFastApp {
         let cb = Rect::from_center_size(pos2(rect.left() + 24.0 + tw + 22.0, rect.top() + 32.0), vec2(26.0, 22.0));
         depth_pill(&p, cb, SURFACE_HI);
         p.text(cb.center(), Align2::CENTER_CENTER, count, f_mono(11.5), PRIMARY);
+        // Indicazione sempre visibile in coda mentre la copia è in corso.
+        if power::is_blocked() {
+            let sbt = "Stand-by bloccato";
+            let sbf = f_mono(10.5);
+            let sbtw = p.layout_no_wrap(sbt.into(), sbf.clone(), POS).size().x;
+            let sbr = Rect::from_min_size(
+                pos2(cb.right() + 10.0, rect.top() + 32.0 - 11.0),
+                vec2(sbtw + 38.0, 22.0),
+            );
+            p.rect_filled(sbr, CornerRadius::same(11), mix(SURFACE_HI, POS, 0.14));
+            p.rect_stroke(
+                sbr,
+                CornerRadius::same(11),
+                Stroke::new(1.0, fade(POS, 0.4)),
+                StrokeKind::Inside,
+            );
+            status_dot(&p, pos2(sbr.left() + 15.0, sbr.center().y), POS, 3.0);
+            p.text(
+                pos2(sbr.left() + 26.0, sbr.center().y),
+                Align2::LEFT_CENTER,
+                sbt,
+                sbf,
+                POS,
+            );
+        }
         // bottoni intestazione
         let clear_lab = "Svuota coda";
         let done_lab = "Rimuovi completati";
@@ -1895,6 +1944,19 @@ impl eframe::App for CopyFastApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_channel();
         self.start_next();
+        // Il blocco vale per tutta la copia, anche in pausa, e si toglie a
+        // fine copia, annullamento o errore. Il motore ha la sua guardia:
+        // questa tiene allineata l'interfaccia (pillola "Stand-by bloccato").
+        let copy_active = self.active.is_some()
+            || self
+                .queue
+                .iter()
+                .any(|e| matches!(e.state, JobState::Running(_)));
+        if copy_active && self.sleep.is_none() {
+            self.sleep = Some(power::SleepGuard::acquire());
+        } else if !copy_active && self.sleep.is_some() {
+            self.sleep = None;
+        }
         let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.1);
 
         // File trascinati nella finestra

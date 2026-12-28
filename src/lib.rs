@@ -6,5 +6,6 @@ pub mod cli;
 pub mod engine;
 pub mod gui;
 pub mod hw;
+pub mod power;
 pub mod ui_kit;
 pub mod util;

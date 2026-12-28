@@ -729,6 +729,10 @@ fn process_file(
 }
 
 fn run_job(spec: &JobSpec, shared: &Arc<Shared>) -> JobReport {
+    // Per tutta la durata del lavoro (scansione, copia, pausa, pulizia) il PC
+    // non va in stand-by e lo schermo resta acceso. La guardia rilascia il
+    // blocco quando run_job termina, in caso di annullamento o errore.
+    let _sleep_guard = crate::power::SleepGuard::acquire();
     let wall_start = Instant::now();
     let mut report = JobReport {
         mode_copy: spec.mode == Mode::Copy,

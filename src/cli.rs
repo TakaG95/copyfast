@@ -193,6 +193,14 @@ fn run_transfer(args: TransferArgs, mode: Mode) -> i32 {
         if spec.resume { "sì" } else { "no" }
     );
 
+    // Tiene il blocco stand-by anche durante la stampa dell'esito, così il log
+    // mostra il passaggio da bloccato a rilasciato.
+    let sleep_hold = crate::power::SleepGuard::acquire();
+    println!(
+        "Stand-by e spegnimento schermo bloccati durante la copia (attivo: {}, API Windows ok: {})",
+        crate::power::is_blocked(),
+        crate::power::last_api_ok()
+    );
     let shared = engine::new_shared();
     // Ctrl+C: primo colpo annulla in modo pulito (i file parziali restano per la ripresa),
     // secondo colpo termina subito.
@@ -212,6 +220,11 @@ fn run_transfer(args: TransferArgs, mode: Mode) -> i32 {
     }
 
     let report = engine::run_job_blocking(&spec, &shared);
+    drop(sleep_hold);
+    println!(
+        "Blocco stand-by rilasciato (attivo: {})",
+        crate::power::is_blocked()
+    );
     print_summary(&report, spec.verify);
     if report.cancelled {
         3

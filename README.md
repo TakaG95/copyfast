@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/TakaG95/copyfast/releases/latest"><img src="https://img.shields.io/badge/Scarica-v1.0.2-F46A12?style=for-the-badge&logo=windows&logoColor=white" alt="Scarica v1.0.2"></a>
+  <a href="https://github.com/TakaG95/copyfast/releases/latest"><img src="https://img.shields.io/badge/Scarica-v1.0.3-F46A12?style=for-the-badge&logo=windows&logoColor=white" alt="Scarica v1.0.3"></a>
   <a href="#per-sviluppatori-e-utenti-avanzati"><img src="https://img.shields.io/badge/Compila-cargo%20build-F46A12?style=for-the-badge&logo=rust&logoColor=white" alt="Compila con Cargo"></a>
 </p>
 
@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/Rust-stable-orange?logo=rust&logoColor=white" alt="Rust">
   <img src="https://img.shields.io/badge/GUI-egui%20%2F%20eframe-FFB693" alt="egui / eframe">
   <img src="https://img.shields.io/badge/portable-un%20solo%20exe-2EA043" alt="Portable: un solo exe">
-  <img src="https://img.shields.io/badge/versione-1.0.2-F46A12" alt="Versione 1.0.2">
+  <img src="https://img.shields.io/badge/versione-1.0.3-F46A12" alt="Versione 1.0.3">
   <img src="https://img.shields.io/badge/licenza-uso%20personale%20libero-8A94A6" alt="Licenza: uso personale libero">
 </p>
 
@@ -32,7 +32,9 @@ Italiano · [English version](#english-version)
 |:---:|:---:|
 | [![Panoramica della GUI](docs/screenshots/01-panoramica.png)](docs/screenshots/01-panoramica.png) | [![Scambio con animazione e messaggio di conferma](docs/screenshots/02-scambio.png)](docs/screenshots/02-scambio.png) |
 | **Trasferimento in corso** | **Completato** |
-| [![Trasferimento in corso con velocità, grafico e barra](docs/screenshots/03-trasferimento.png)](docs/screenshots/03-trasferimento.png) | [![Riepilogo finale e coda con verifica superata](docs/screenshots/04-completato.png)](docs/screenshots/04-completato.png) |
+| [![Trasferimento in corso con velocità, grafico, barra e indicazione Stand-by bloccato](docs/screenshots/03-trasferimento.png)](docs/screenshots/03-trasferimento.png) | [![Riepilogo finale e coda con verifica superata](docs/screenshots/04-completato.png)](docs/screenshots/04-completato.png) |
+| **In pausa: stand-by ancora bloccato** | **Annullato: blocco rilasciato** |
+| [![Copia in pausa con l'indicazione Stand-by bloccato](docs/screenshots/05-standby-pausa.png)](docs/screenshots/05-standby-pausa.png) | [![Copia annullata senza blocco stand-by](docs/screenshots/06-annullato.png)](docs/screenshots/06-annullato.png) |
 
 Clicca su una schermata per aprirla a dimensione piena.
 
@@ -40,9 +42,9 @@ Clicca su una schermata per aprirla a dimensione piena.
 
 ## Scarica
 
-- **Ultima versione:** [CopyFast v1.0.2 — `copyfast.exe`](https://github.com/TakaG95/copyfast/releases/latest) + `SHA256SUMS.txt`
+- **Ultima versione:** [CopyFast v1.0.3 — `copyfast.exe`](https://github.com/TakaG95/copyfast/releases/latest) + `SHA256SUMS.txt`
 - **Nel repository:** [`dist/copyfast.exe`](dist/copyfast.exe) (circa 10,9 MB, portable)
-- **SHA-256 di `dist/copyfast.exe` (v1.0.2):** `b77600d5764bb20cbb7c945137357f13341bad7e4b457266b70521ac394f1db2`
+- **SHA-256 di `dist/copyfast.exe` (v1.0.3):** `91077bc6aabc2016174cab8cccec4554511718820223c37154eeff72fad4ba55`
 
 Doppio clic su `copyfast.exe` senza argomenti: si apre la finestra. Non serve installare nulla: funziona da qualsiasi cartella, chiavetta USB o disco esterno.
 
@@ -62,6 +64,7 @@ La firma del file è **self-signed** (un certificato locale, non di un'autorità
 - **Preset di velocità**: combinazioni pronte di thread e buffer (Risparmio risorse, Bilanciato, Veloce, Massima velocità) da scegliere con un clic; i valori restano modificabili a mano.
 - **Consigli per il tuo PC**: all'avvio CopyFast legge processore, RAM e tipo di disco di sorgente e destinazione, e indica il preset più adatto con un badge "Consigliato per il tuo PC".
 - **Finestra semplice**: tema scuro "Moderno" con accento arancio, coda di trasferimenti, velocità in grande, grafico degli ultimi 30 secondi, dettaglio per thread, pausa/riprendi, annulla, riepilogo finale con errori. Puoi anche trascinare file e cartelle nella finestra.
+- **Stand-by bloccato durante le copie**: mentre un trasferimento è in corso, anche in pausa, CopyFast impedisce al PC di andare in sospensione e allo schermo di spegnersi (`SetThreadExecutionState`). Il blocco vale anche con la finestra in secondo piano e viene rilasciato a fine copia, in caso di annullamento o errore. La finestra mostra l'indicazione **Stand-by bloccato** nella barra in alto e nella coda.
 - **Riga di comando**: stessi motori della GUI, per chi preferisce lo script o il terminale.
 
 ---
@@ -148,6 +151,8 @@ copyfast verify D:\Foto E:\Backup\Foto --algo blake3
 Codici di uscita: `0` completato, `1` completato con errori, `2` file diversi (comando `verify`), `3` annullato (rilanciare per riprendere), `4` argomenti errati.
 
 Con `Ctrl+C` durante copia/spostamento: il primo colpo annulla in modo pulito (i file parziali restano per la ripresa), il secondo termina subito.
+
+Durante copia e spostamento (GUI e CLI) CopyFast blocca stand-by e spegnimento dello schermo; la CLI stampa lo stato del blocco all'avvio e il rilascio alla fine.
 
 Note sulla semantica dei percorsi:
 - sorgente **cartella** `D:\Foto` → destinazione `E:\Backup` crea `E:\Backup\Foto\...`;
@@ -264,6 +269,7 @@ copyfast/
 │  ├─ main.rs              avvio CopyFast: senza argomenti GUI, con argomenti CLI
 │  ├─ engine.rs            motore: scansione, copia parallela, hash, verifica, ripresa, move sicuro
 │  ├─ hw.rs                rilevamento hardware (core, RAM, tipo di disco) e consigli sui preset
+│  ├─ power.rs             blocco stand-by/schermo durante le copie (SetThreadExecutionState)
 │  ├─ gui.rs               interfaccia grafica egui/eframe (renderer wgpu/Direct3D)
 │  ├─ ui_kit.rs            tema e componenti UI della GUI
 │  ├─ cli.rs               riga di comando (clap)
@@ -302,7 +308,9 @@ Author: **TakaDev** · License: free personal use
 |:---:|:---:|
 | [![GUI overview](docs/screenshots/01-panoramica.png)](docs/screenshots/01-panoramica.png) | [![Swap with animation and confirmation message](docs/screenshots/02-scambio.png)](docs/screenshots/02-scambio.png) |
 | **Transfer in progress** | **Completed** |
-| [![Transfer in progress with speed, graph and progress bar](docs/screenshots/03-trasferimento.png)](docs/screenshots/03-trasferimento.png) | [![Final summary and queue with verification passed](docs/screenshots/04-completato.png)](docs/screenshots/04-completato.png) |
+| [![Transfer in progress with speed, graph, progress bar and Stand-by blocked indicator](docs/screenshots/03-trasferimento.png)](docs/screenshots/03-trasferimento.png) | [![Final summary and queue with verification passed](docs/screenshots/04-completato.png)](docs/screenshots/04-completato.png) |
+| **Paused: stand-by still blocked** | **Cancelled: block released** |
+| [![Paused copy with the Stand-by blocked indicator](docs/screenshots/05-standby-pausa.png)](docs/screenshots/05-standby-pausa.png) | [![Cancelled copy without the stand-by block](docs/screenshots/06-annullato.png)](docs/screenshots/06-annullato.png) |
 
 Click a screenshot to open it at full size.
 
@@ -310,9 +318,9 @@ Click a screenshot to open it at full size.
 
 ## Download
 
-- **Latest version:** [CopyFast v1.0.2 — `copyfast.exe`](https://github.com/TakaG95/copyfast/releases/latest) + `SHA256SUMS.txt`
+- **Latest version:** [CopyFast v1.0.3 — `copyfast.exe`](https://github.com/TakaG95/copyfast/releases/latest) + `SHA256SUMS.txt`
 - **In the repository:** [`dist/copyfast.exe`](dist/copyfast.exe) (about 10.9 MB, portable)
-- **SHA-256 of `dist/copyfast.exe` (v1.0.2):** `b77600d5764bb20cbb7c945137357f13341bad7e4b457266b70521ac394f1db2`
+- **SHA-256 of `dist/copyfast.exe` (v1.0.3):** `91077bc6aabc2016174cab8cccec4554511718820223c37154eeff72fad4ba55`
 
 Double-click `copyfast.exe` with no arguments to open the window. You do not need to install anything: it runs from any folder, USB drive or external disk.
 
@@ -332,6 +340,7 @@ The file signature is **self-signed** (a local certificate, not from a public au
 - **Speed presets**: ready-made combinations of threads and buffer (Resource saving, Balanced, Fast, Maximum speed) to pick with one click; the values stay editable by hand.
 - **Advice for your PC**: at startup CopyFast reads the CPU, RAM and disk type of source and destination, and shows the best preset with a "Recommended for your PC" badge.
 - **Simple window**: dark "Modern" theme with an orange accent, transfer queue, large speed value, graph of the last 30 seconds, per-thread detail, pause/resume, cancel, final summary with errors. You can also drag files and folders into the window.
+- **Stand-by blocked during copies**: while a transfer is running, including while paused, CopyFast prevents the PC from sleeping and the display from turning off (`SetThreadExecutionState`). The block also applies when the window is in the background and is released when the copy ends, is cancelled or fails. The window shows the **Stand-by bloccato** indicator in the top bar and in the queue.
 - **Command line**: the same engines as the GUI, for scripts and terminals.
 
 ---
@@ -418,6 +427,8 @@ copyfast verify D:\Photos E:\Backup\Photos --algo blake3
 Exit codes: `0` completed, `1` completed with errors, `2` files differ (`verify` command), `3` cancelled (run again to resume), `4` wrong arguments.
 
 With `Ctrl+C` during copy/move: the first press cancels cleanly (partial files stay for resume), the second one exits at once.
+
+During copy and move (GUI and CLI) CopyFast blocks stand-by and display sleep; the CLI prints the block state at start and its release at the end.
 
 Path semantics notes:
 - **folder** source `D:\Photos` → destination `E:\Backup` creates `E:\Backup\Photos\...`;
@@ -534,6 +545,7 @@ copyfast/
 │  ├─ main.rs              CopyFast startup: no arguments = GUI, with arguments = CLI
 │  ├─ engine.rs            engine: scan, parallel copy, hash, verify, resume, safe move
 │  ├─ hw.rs                hardware detection (cores, RAM, disk type) and preset advice
+│  ├─ power.rs             stand-by/display block during copies (SetThreadExecutionState)
 │  ├─ gui.rs               egui/eframe graphical interface (wgpu/Direct3D renderer)
 │  ├─ ui_kit.rs            GUI theme and UI components
 │  ├─ cli.rs               command line (clap)

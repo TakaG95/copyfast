@@ -1,6 +1,6 @@
 [package]
 name = "copyfast"
-version = "1.0.2"
+version = "1.0.3"
 edition = "2021"
 description = "CopyFast - copiatura e spostamento file veloce per Windows (GUI + CLI)"
 publish = false
