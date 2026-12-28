@@ -16,6 +16,19 @@ use std::os::windows::fs::OpenOptionsExt;
 #[cfg(windows)]
 const FILE_FLAG_SEQUENTIAL_SCAN: u32 = 0x0800_0000;
 
+/// Tentativi massimi per la rinomina finale quando il file è occupato.
+const RENAME_RETRY_ATTEMPTS: u32 = 40;
+/// Tentativi massimi per rimuovere un file temporaneo occupato.
+const REMOVE_RETRY_ATTEMPTS: u32 = 20;
+
+fn retry_delay_ms(attempt: u32) -> u64 {
+    (attempt.min(10) as u64) * 50
+}
+
+fn is_sharing_error(e: &std::io::Error) -> bool {
+    matches!(e.raw_os_error(), Some(5) | Some(32) | Some(33))
+}
+
 pub const PH_SCAN: u8 = 0;
 pub const PH_COPY: u8 = 1;
 pub const PH_CLEANUP: u8 = 2;
@@ -150,6 +163,195 @@ pub fn hex(digest: &[u8]) -> String {
         s.push_str(&format!("{:02x}", b));
     }
     s
+}
+
+/// Rinomina/sposta il file sostituendo l'eventuale destinazione, con l'API
+/// Windows `MoveFileExW` (stesso volume, scrittura through). Su altri sistemi
+/// usa `std::fs::rename`.
+#[cfg(windows)]
+fn move_file_replace(part: &Path, dst: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
+    const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn MoveFileExW(
+            lp_existing_file_name: *const u16,
+            lp_new_file_name: *const u16,
+            dw_flags: u32,
+        ) -> i32;
+    }
+    let old: Vec<u16> = part
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let new: Vec<u16> = dst
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let ok = unsafe {
+        MoveFileExW(
+            old.as_ptr(),
+            new.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    };
+    if ok != 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+#[cfg(not(windows))]
+fn move_file_replace(part: &Path, dst: &Path) -> std::io::Result<()> {
+    fs::rename(part, dst)
+}
+
+fn read_block(f: &mut File, buf: &mut [u8]) -> std::io::Result<usize> {
+    let mut n = 0usize;
+    while n < buf.len() {
+        match f.read(&mut buf[n..]) {
+            Ok(0) => break,
+            Ok(k) => n += k,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(n)
+}
+
+/// Confronta due file byte per byte (usato solo quando la rinomina è bloccata).
+fn files_equal(a: &Path, b: &Path) -> std::io::Result<bool> {
+    let ma = fs::metadata(a)?;
+    let mb = fs::metadata(b)?;
+    if ma.len() != mb.len() {
+        return Ok(false);
+    }
+    if ma.len() == 0 {
+        return Ok(true);
+    }
+    let mut fa = open_read(a)?;
+    let mut fb = open_read(b)?;
+    let mut ba = vec![0u8; 256 * 1024];
+    let mut bb = vec![0u8; 256 * 1024];
+    loop {
+        let na = read_block(&mut fa, &mut ba)?;
+        let nb = read_block(&mut fb, &mut bb)?;
+        if na != nb {
+            return Ok(false);
+        }
+        if na == 0 {
+            return Ok(true);
+        }
+        if ba[..na] != bb[..nb] {
+            return Ok(false);
+        }
+    }
+}
+
+/// Rimuove un file ritentando se è occupato da un altro processo.
+fn remove_file_retry(path: &Path, shared: Option<&Shared>) -> std::io::Result<()> {
+    let mut last_err: Option<std::io::Error> = None;
+    for attempt in 0..REMOVE_RETRY_ATTEMPTS {
+        if shared.map(|s| s.cancel.load(Relaxed)).unwrap_or(false) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Interrupted,
+                "annullato",
+            ));
+        }
+        match fs::remove_file(path) {
+            Ok(()) => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => {
+                if !is_sharing_error(&e)
+                    && e.kind() != std::io::ErrorKind::PermissionDenied
+                {
+                    return Err(e);
+                }
+                last_err = Some(e);
+            }
+        }
+        if attempt + 1 < REMOVE_RETRY_ATTEMPTS {
+            std::thread::sleep(Duration::from_millis(retry_delay_ms(attempt + 1)));
+        }
+    }
+    Err(last_err.unwrap_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::Other, "rimozione non riuscita")
+    }))
+}
+
+/// Porta il file temporaneo al nome finale. Se il file finale esiste già ed è
+/// identico byte per byte, rimuove il temporaneo e considera il lavoro riuscito.
+/// Se la rinomina è bloccata (antivirus, Explorer, altro processo) ritenta più
+/// volte con attese brevi; solo un blocco persistente diventa un errore chiaro.
+fn finalize_part(part_ext: &Path, dst_ext: &Path, shared: &Shared) -> Result<(), CopyErr> {
+    if dst_ext.is_file() {
+        if let Ok(true) = files_equal(part_ext, dst_ext) {
+            return match remove_file_retry(part_ext, Some(shared)) {
+                Ok(()) => Ok(()),
+                Err(_) if shared.cancel.load(Relaxed) => Err(CopyErr::Cancelled),
+                Err(e) => Err(CopyErr::Final(format!(
+                    "Il file di destinazione '{}' è già identico e verificato, ma non è stato possibile rimuovere il temporaneo '{}': {}",
+                    clean(dst_ext).display(),
+                    clean(part_ext).display(),
+                    e
+                ))),
+            };
+        }
+    }
+    let mut last_err: Option<std::io::Error> = None;
+    for attempt in 0..RENAME_RETRY_ATTEMPTS {
+        if shared.cancel.load(Relaxed) {
+            return Err(CopyErr::Cancelled);
+        }
+        match move_file_replace(part_ext, dst_ext) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                // Un file finale in sola lettura non può essere sostituito:
+                // togli l'attributo e ritenta.
+                if e.raw_os_error() == Some(5) {
+                    if let Ok(md) = fs::metadata(dst_ext) {
+                        if md.is_file() && md.permissions().readonly() {
+                            let mut perms = md.permissions();
+                            #[allow(clippy::permissions_set_readonly_false)]
+                            perms.set_readonly(false);
+                            let _ = fs::set_permissions(dst_ext, perms);
+                        }
+                    }
+                }
+                last_err = Some(e);
+            }
+        }
+        if attempt + 1 < RENAME_RETRY_ATTEMPTS {
+            std::thread::sleep(Duration::from_millis(retry_delay_ms(attempt + 1)));
+        }
+    }
+    if shared.cancel.load(Relaxed) {
+        return Err(CopyErr::Cancelled);
+    }
+    let e = last_err.unwrap_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::Other,
+            "errore di rinomina sconosciuto",
+        )
+    });
+    let hint = if is_sharing_error(&e) {
+        "Il file di destinazione o il temporaneo è in uso da un altro processo (per esempio antivirus, Explorer o un programma che ha aperto il file). Chiudi il programma e riprova."
+    } else if e.kind() == std::io::ErrorKind::PermissionDenied {
+        "Controlla i permessi della cartella di destinazione e che il file non sia in uso."
+    } else {
+        "Controlla la cartella di destinazione e riprova."
+    };
+    Err(CopyErr::Final(format!(
+        "Rinomina finale non riuscita per '{}': {}. {}\nFile temporaneo: {}",
+        clean(dst_ext).display(),
+        e,
+        hint,
+        clean(part_ext).display()
+    )))
 }
 
 /// Calcola l'hash di un file leggendolo a blocchi. Restituisce (hash, byte letti).
@@ -373,7 +575,10 @@ struct Plan {
 
 enum CopyErr {
     Cancelled,
+    /// Errore ritentabile ricopiando il file (verifica, sorgente cambiata, I/O).
     Failed(String),
+    /// Errore definitivo dopo i tentativi interni (rinomina o cancellazione sorgente).
+    Final(String),
 }
 
 fn fail_io(e: std::io::Error) -> CopyErr {
@@ -407,6 +612,10 @@ fn add_file(src: PathBuf, dst: PathBuf, spec: &JobSpec, shared: &Shared, plan: &
     if spec.resume {
         if let Ok(dm) = fs::metadata(to_ext(&dst)) {
             if dm.is_file() && dm.len() == size && mtime_close(dm.modified().ok(), src_mtime) {
+                // Il file finale è già valido: elimina un eventuale temporaneo rimasto.
+                if fs::metadata(&part).map(|m| m.is_file()).unwrap_or(false) {
+                    let _ = remove_file_retry(&part, None);
+                }
                 shared.skipped_files.fetch_add(1, Relaxed);
                 return;
             }
@@ -560,8 +769,9 @@ fn slot_add(shared: &Shared, slot: usize, n: u64) {
     }
 }
 
-fn hash_into_file(path: &Path, hasher: &mut Hasher, buf: &mut [u8]) -> Result<(), CopyErr> {
+fn hash_into_file(path: &Path, hasher: &mut Hasher, buf: &mut [u8]) -> Result<u64, CopyErr> {
     let mut f = open_read(path).map_err(fail_io)?;
+    let mut total = 0u64;
     loop {
         let n = match f.read(buf) {
             Ok(0) => break,
@@ -570,6 +780,35 @@ fn hash_into_file(path: &Path, hasher: &mut Hasher, buf: &mut [u8]) -> Result<()
             Err(e) => return Err(fail_io(e)),
         };
         hasher.update(&buf[..n]);
+        total += n as u64;
+    }
+    Ok(total)
+}
+
+/// Legge i primi `len` byte della sorgente e li aggiunge all'hash, per
+/// verificare anche la parte già presente in un file temporaneo ripreso.
+fn hash_source_prefix(
+    src: &mut File,
+    len: u64,
+    hasher: &mut Hasher,
+    buf: &mut [u8],
+) -> Result<(), CopyErr> {
+    src.seek(SeekFrom::Start(0)).map_err(fail_io)?;
+    let mut left = len;
+    while left > 0 {
+        let want = left.min(buf.len() as u64) as usize;
+        let n = match src.read(&mut buf[..want]) {
+            Ok(0) => {
+                return Err(CopyErr::Failed(
+                    "La sorgente è terminata prima del previsto (file modificato durante la copia?)".into(),
+                ))
+            }
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(fail_io(e)),
+        };
+        hasher.update(&buf[..n]);
+        left -= n as u64;
     }
     Ok(())
 }
@@ -584,7 +823,7 @@ fn try_copy_file(
 ) -> Result<(), CopyErr> {
     let src_ext = to_ext(&task.src);
     let dst_ext = to_ext(&task.dst);
-    let mut src = open_read_ext(&src_ext).map_err(|e| fail_io(e))?;
+    let mut src = open_read_ext(&src_ext).map_err(fail_io)?;
     let meta = src.metadata().map_err(fail_io)?;
     let size = meta.len();
     let mtime = meta.modified().ok();
@@ -596,16 +835,12 @@ fn try_copy_file(
     let part_ext = to_ext(&part);
 
     let mut hasher = Hasher::new(spec.verify);
-    // Ripresa: se esiste un file parziale valido, si riparte da lì (e si ri-hasha
-    // la parte già su disco per poter verificare il risultato completo).
+    // Ripresa: se esiste un file parziale valido, si riparte dalla sua lunghezza.
     let mut start: u64 = 0;
     if spec.resume && !restart {
         if let Ok(pm) = fs::metadata(&part_ext) {
             let plen = pm.len();
             if plen > 0 && plen < size {
-                if let Some(h) = hasher.as_mut() {
-                    hash_into_file(&part_ext, h, buf)?;
-                }
                 start = plen;
                 shared.done_bytes.fetch_add(plen, Relaxed);
                 slot_add(shared, slot, plen);
@@ -621,8 +856,13 @@ fn try_copy_file(
     if start == 0 {
         out.set_len(0).map_err(fail_io)?;
     } else {
-        out.seek(SeekFrom::Start(start)).map_err(fail_io)?;
+        if let Some(h) = hasher.as_mut() {
+            // L'hash della sorgente deve venire dalla sorgente, non dal file
+            // temporaneo ripreso: così una parte corrotta viene scoperta.
+            hash_source_prefix(&mut src, start, h, buf)?;
+        }
         src.seek(SeekFrom::Start(start)).map_err(fail_io)?;
+        out.seek(SeekFrom::Start(start)).map_err(fail_io)?;
     }
 
     let mut remaining = size - start;
@@ -657,24 +897,80 @@ fn try_copy_file(
     }
     drop(out);
 
+    // La sorgente non deve essere cambiata mentre veniva copiata.
+    let src_after = match fs::metadata(&src_ext) {
+        Ok(m) => m,
+        Err(e) => {
+            let _ = remove_file_retry(&part_ext, Some(shared));
+            return Err(CopyErr::Failed(format!(
+                "Impossibile controllare la sorgente dopo la copia: {}. Il file temporaneo è stato rimosso.",
+                e
+            )));
+        }
+    };
+    let size_after = src_after.len();
+    let mtime_after = src_after.modified().ok();
+    let size_changed = size_after != size;
+    let mtime_changed = match (mtime, mtime_after) {
+        (Some(a), Some(b)) => a != b,
+        _ => false,
+    };
+    if size_changed || mtime_changed {
+        let _ = remove_file_retry(&part_ext, Some(shared));
+        let mut why: Vec<String> = Vec::new();
+        if size_changed {
+            why.push(format!("dimensione {} -> {} byte", size, size_after));
+        }
+        if mtime_changed {
+            why.push("data di modifica cambiata".to_string());
+        }
+        return Err(CopyErr::Failed(format!(
+            "La sorgente è cambiata durante la copia ({}). Il file temporaneo è stato rimosso: riprova quando il file non è più in scrittura.",
+            why.join(", ")
+        )));
+    }
+
+    let part_len = fs::metadata(&part_ext).map_err(fail_io)?.len();
+    if part_len != size {
+        let _ = remove_file_retry(&part_ext, Some(shared));
+        return Err(CopyErr::Failed(format!(
+            "Verifica dimensione fallita: il file copiato misura {} byte invece di {}. Il file temporaneo è stato rimosso.",
+            part_len, size
+        )));
+    }
+
     if let Some(h) = hasher {
         let src_hash = h.finish();
         let mut dst_hasher = Hasher::new(spec.verify).unwrap();
-        hash_into_file(&part_ext, &mut dst_hasher, buf)?;
+        let dst_len = match hash_into_file(&part_ext, &mut dst_hasher, buf) {
+            Ok(n) => n,
+            Err(CopyErr::Failed(e)) => {
+                let _ = remove_file_retry(&part_ext, Some(shared));
+                return Err(CopyErr::Failed(format!(
+                    "Impossibile rileggere il file copiato per la verifica {}: {}. Il file temporaneo è stato rimosso.",
+                    spec.verify.label(),
+                    e
+                )));
+            }
+            Err(other) => return Err(other),
+        };
         let dst_hash = dst_hasher.finish();
-        if src_hash != dst_hash {
-            let _ = fs::remove_file(&part_ext);
-            return Err(CopyErr::Failed(
-                "Verifica hash fallita: i dati copiati non corrispondono alla sorgente (verrà ritentato)".into(),
-            ));
+        if dst_len != size || src_hash != dst_hash {
+            let _ = remove_file_retry(&part_ext, Some(shared));
+            return Err(CopyErr::Failed(format!(
+                "Verifica {} fallita: il file copiato non corrisponde alla sorgente (sorgente: {} byte, hash {}; copia: {} byte, hash {}). Il file temporaneo è stato rimosso.",
+                spec.verify.label(),
+                size,
+                hex(&src_hash),
+                dst_len,
+                hex(&dst_hash)
+            )));
         }
     }
 
-    // Rinomina il file temporaneo nel nome finale.
-    if fs::rename(&part_ext, &dst_ext).is_err() {
-        let _ = fs::remove_file(&dst_ext);
-        fs::rename(&part_ext, &dst_ext).map_err(fail_io)?;
-    }
+    // Porta il temporaneo al nome finale (con tentativi se occupato).
+    finalize_part(&part_ext, &dst_ext, shared)?;
+
     if let Some(t) = mtime {
         // Conserva la data di modifica originale.
         if let Ok(f) = OpenOptions::new().write(true).open(&dst_ext) {
@@ -684,9 +980,11 @@ fn try_copy_file(
     if spec.mode == Mode::Move {
         // Cancella la sorgente SOLO dopo copia (+ verifica) riuscita.
         if let Err(e) = fs::remove_file(&src_ext) {
-            return Err(CopyErr::Failed(format!(
-                "Copia riuscita ma cancellazione della sorgente fallita: {}",
-                e
+            return Err(CopyErr::Final(format!(
+                "Copia completata ma cancellazione della sorgente non riuscita per '{}': {}. Il file di destinazione '{}' è completo e verificato.",
+                clean(&src_ext).display(),
+                e,
+                clean(&dst_ext).display()
             )));
         }
     }
@@ -717,6 +1015,10 @@ fn process_file(
                 if attempt + 1 < attempts {
                     std::thread::sleep(Duration::from_millis(300));
                 }
+            }
+            Err(CopyErr::Final(e)) => {
+                last_err = e;
+                break;
             }
         }
     }
@@ -835,8 +1137,16 @@ fn run_job(spec: &JobSpec, shared: &Arc<Shared>) -> JobReport {
         let mut paused_start: Option<Instant> = None;
         let mut hook_pause_done = false;
         let mut hook_cancel_done = false;
+        // Con gli hook di test attivi il monitor controlla più spesso, così
+        // pausa/annullamento programmati scattano anche su file piccoli.
+        let monitor_ms = if spec.hooks.pause_at.is_some() || spec.hooks.cancel_at.is_some()
+        {
+            20
+        } else {
+            200
+        };
         while alive.load(Relaxed) > 0 {
-            std::thread::sleep(Duration::from_millis(200));
+            std::thread::sleep(Duration::from_millis(monitor_ms));
             let now = Instant::now();
             let paused = shared.pause.load(Relaxed);
             if paused {
@@ -961,4 +1271,290 @@ pub fn new_shared() -> Arc<Shared> {
 /// Esegue un lavoro nel thread corrente (usato dalla CLI).
 pub fn run_job_blocking(spec: &JobSpec, shared: &Arc<Shared>) -> JobReport {
     run_job(spec, shared)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicU64;
+
+    static TEST_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    struct TempTree {
+        path: PathBuf,
+    }
+
+    impl TempTree {
+        fn new(tag: &str) -> TempTree {
+            let n = TEST_COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let path = std::env::temp_dir().join(format!(
+                "copyfast-test-{}-{}-{}",
+                tag,
+                std::process::id(),
+                n
+            ));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).unwrap();
+            TempTree { path }
+        }
+    }
+
+    impl Drop for TempTree {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+
+    fn write_pattern(path: &Path, size: usize, seed: u8) {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        let mut block = vec![0u8; 64 * 1024];
+        for (i, b) in block.iter_mut().enumerate() {
+            *b = seed
+                .wrapping_add((i % 251) as u8)
+                .wrapping_mul(31)
+                .wrapping_add(17);
+        }
+        let mut f = File::create(path).unwrap();
+        let mut written = 0usize;
+        while written < size {
+            let n = (size - written).min(block.len());
+            f.write_all(&block[..n]).unwrap();
+            written += n;
+        }
+        f.sync_all().ok();
+    }
+
+    fn base_spec(src: &Path, dst_dir: &Path, verify: Verify) -> JobSpec {
+        let mut spec = JobSpec::new(vec![src.to_path_buf()], dst_dir.to_path_buf());
+        spec.verify = verify;
+        spec.threads = 1;
+        spec.buffer_bytes = 256 * 1024;
+        spec.retries = 0;
+        spec
+    }
+
+    #[cfg(windows)]
+    fn lock_shared_read(path: &Path) -> File {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_SHARE_READ: permette la lettura, blocca rinomina/cancellazione.
+        OpenOptions::new()
+            .read(true)
+            .share_mode(0x1)
+            .open(path)
+            .unwrap()
+    }
+
+    #[cfg(not(windows))]
+    fn lock_shared_read(path: &Path) -> File {
+        File::open(path).unwrap()
+    }
+
+    #[test]
+    fn rename_blocked_by_other_process_retries_and_succeeds() {
+        let _lock = crate::power::TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let t = TempTree::new("rename_block");
+        let src = t.path.join("archivio.rar");
+        let dst_dir = t.path.join("dst");
+        fs::create_dir_all(&dst_dir).unwrap();
+        write_pattern(&src, 2 * 1024 * 1024, 7);
+        let dst = dst_dir.join("archivio.rar");
+        write_pattern(&dst, 512 * 1024, 99); // contenuto diverso: va sostituito
+
+        let held = lock_shared_read(&dst);
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(450));
+            drop(held);
+        });
+
+        let mut spec = base_spec(&src, &dst_dir, Verify::Blake3);
+        spec.resume = false;
+        let report = run_job_blocking(&spec, &new_shared());
+        releaser.join().unwrap();
+
+        assert_eq!(report.failed_files, 0, "errori: {:?}", report.errors);
+        assert_eq!(report.done_files, 1);
+        assert!(!part_path(&dst).exists(), "il temporaneo non deve restare");
+        assert_eq!(fs::metadata(&dst).unwrap().len(), fs::metadata(&src).unwrap().len());
+        let (h_src, _) = hash_file(&src, Verify::Blake3, 256 * 1024).unwrap();
+        let (h_dst, _) = hash_file(&dst, Verify::Blake3, 256 * 1024).unwrap();
+        assert_eq!(h_src, h_dst);
+    }
+
+    #[test]
+    fn locked_destination_with_identical_bytes_is_success_without_part() {
+        let _lock = crate::power::TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let t = TempTree::new("identical_locked");
+        let src = t.path.join("archivio.rar");
+        let dst_dir = t.path.join("dst");
+        fs::create_dir_all(&dst_dir).unwrap();
+        write_pattern(&src, 2 * 1024 * 1024, 11);
+        let dst = dst_dir.join("archivio.rar");
+        fs::copy(&src, &dst).unwrap();
+        let _held = lock_shared_read(&dst);
+
+        let mut spec = base_spec(&src, &dst_dir, Verify::Blake3);
+        spec.resume = false;
+        let report = run_job_blocking(&spec, &new_shared());
+
+        assert_eq!(report.failed_files, 0, "errori: {:?}", report.errors);
+        assert_eq!(report.done_files, 1);
+        assert!(!part_path(&dst).exists(), "il temporaneo non deve restare");
+        let (h_src, _) = hash_file(&src, Verify::Blake3, 256 * 1024).unwrap();
+        let (h_dst, _) = hash_file(&dst, Verify::Blake3, 256 * 1024).unwrap();
+        assert_eq!(h_src, h_dst);
+    }
+
+    #[test]
+    fn source_changed_during_copy_is_reported_without_part() {
+        let _lock = crate::power::TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let t = TempTree::new("source_changed");
+        let src = t.path.join("archivio_in_scrittura.rar");
+        let dst_dir = t.path.join("dst");
+        fs::create_dir_all(&dst_dir).unwrap();
+        write_pattern(&src, 96 * 1024 * 1024, 5);
+        let dst = dst_dir.join("archivio_in_scrittura.rar");
+
+        let mut spec = base_spec(&src, &dst_dir, Verify::Blake3);
+        spec.buffer_bytes = 128 * 1024;
+        spec.hooks.pause_at = Some((512 * 1024, 900));
+        let shared = new_shared();
+        let shared_w = shared.clone();
+        let src_w = src.clone();
+        let watcher = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while Instant::now() < deadline {
+                if shared_w.pause.load(Relaxed) {
+                    let mut f = OpenOptions::new().append(true).open(&src_w).unwrap();
+                    f.write_all(&[0xAAu8; 4096]).unwrap();
+                    f.sync_all().ok();
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("la pausa di prova non è scattata");
+        });
+
+        let report = run_job_blocking(&spec, &shared);
+        watcher.join().unwrap();
+
+        assert_eq!(report.failed_files, 1);
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|(_, e)| e.contains("sorgente è cambiata")),
+            "errori: {:?}",
+            report.errors
+        );
+        assert!(!part_path(&dst).exists(), "il temporaneo non deve restare");
+        assert!(!dst.exists(), "il file finale non deve essere creato");
+    }
+
+    #[test]
+    fn corrupt_resume_prefix_fails_verification_with_clear_message() {
+        let _lock = crate::power::TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let t = TempTree::new("verify_fail");
+        let src = t.path.join("archivio.rar");
+        let dst_dir = t.path.join("dst");
+        fs::create_dir_all(&dst_dir).unwrap();
+        write_pattern(&src, 2 * 1024 * 1024, 3);
+        let dst = dst_dir.join("archivio.rar");
+        let part = part_path(&dst);
+        // Temporaneo ripreso con prefisso corrotto: la verifica deve fallire.
+        let mut bad = fs::read(&src).unwrap();
+        for b in bad.iter_mut().take(1024 * 1024) {
+            *b ^= 0x5A;
+        }
+        fs::write(&part, &bad[..1024 * 1024]).unwrap();
+
+        let spec = base_spec(&src, &dst_dir, Verify::Blake3);
+        let report = run_job_blocking(&spec, &new_shared());
+
+        assert_eq!(report.failed_files, 1);
+        let msg = report
+            .errors
+            .iter()
+            .map(|(_, e)| e.as_str())
+            .collect::<Vec<_>>()
+            .join(" | ");
+        assert!(msg.contains("Verifica BLAKE3"), "errore: {}", msg);
+        assert!(msg.contains("fallita"), "errore: {}", msg);
+        assert!(msg.contains("hash"), "errore: {}", msg);
+        assert!(!part.exists(), "il temporaneo non deve restare");
+        assert!(!dst.exists(), "il file finale non deve essere creato");
+    }
+
+    #[test]
+    fn skipped_identical_file_removes_stale_part() {
+        let _lock = crate::power::TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let t = TempTree::new("stale_part");
+        let src = t.path.join("archivio.rar");
+        let dst_dir = t.path.join("dst");
+        fs::create_dir_all(&dst_dir).unwrap();
+        write_pattern(&src, 1024 * 1024, 17);
+        let dst = dst_dir.join("archivio.rar");
+        fs::copy(&src, &dst).unwrap();
+        let t_src = fs::metadata(&src).unwrap().modified().unwrap();
+        let f = OpenOptions::new().write(true).open(&dst).unwrap();
+        f.set_times(std::fs::FileTimes::new().set_modified(t_src)).unwrap();
+        drop(f);
+        let stale = part_path(&dst);
+        fs::write(&stale, b"resto").unwrap();
+
+        let spec = base_spec(&src, &dst_dir, Verify::Blake3);
+        let report = run_job_blocking(&spec, &new_shared());
+
+        assert_eq!(report.failed_files, 0, "errori: {:?}", report.errors);
+        assert_eq!(report.skipped_files, 1);
+        assert!(!stale.exists(), "il temporaneo vecchio deve essere rimosso");
+    }
+
+    #[test]
+    fn large_rar_copy_and_move_with_verify() {
+        let _lock = crate::power::TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let t = TempTree::new("large_rar");
+        let src = t.path.join("archivio_grande.rar");
+        let dst_dir = t.path.join("dst");
+        fs::create_dir_all(&dst_dir).unwrap();
+        write_pattern(&src, 96 * 1024 * 1024, 13);
+        let dst = dst_dir.join("archivio_grande.rar");
+
+        let mut spec = base_spec(&src, &dst_dir, Verify::Blake3);
+        spec.threads = 2;
+        spec.buffer_bytes = 1024 * 1024;
+        let report = run_job_blocking(&spec, &new_shared());
+        assert_eq!(report.failed_files, 0, "errori: {:?}", report.errors);
+        assert_eq!(report.done_files, 1);
+        assert!(!part_path(&dst).exists());
+        assert_eq!(fs::metadata(&dst).unwrap().len(), 96 * 1024 * 1024);
+        let (h_src, _) = hash_file(&src, Verify::Blake3, 1024 * 1024).unwrap();
+        let (h_dst, _) = hash_file(&dst, Verify::Blake3, 1024 * 1024).unwrap();
+        assert_eq!(h_src, h_dst);
+
+        // Spostamento con verifica xxHash3.
+        let src_m = t.path.join("archivio_da_spostare.rar");
+        write_pattern(&src_m, 32 * 1024 * 1024, 21);
+        let dst_m = dst_dir.join("archivio_da_spostare.rar");
+        let mut spec_m = base_spec(&src_m, &dst_dir, Verify::Xxh3);
+        spec_m.mode = Mode::Move;
+        let report_m = run_job_blocking(&spec_m, &new_shared());
+        assert_eq!(report_m.failed_files, 0, "errori: {:?}", report_m.errors);
+        assert!(!src_m.exists(), "la sorgente spostata deve sparire");
+        assert!(dst_m.exists());
+        assert!(!part_path(&dst_m).exists());
+    }
 }

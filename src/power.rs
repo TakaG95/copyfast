@@ -12,6 +12,9 @@
 use std::sync::mpsc::{channel, Sender};
 use std::sync::Mutex;
 
+#[cfg(test)]
+pub(crate) static TEST_LOCK: Mutex<()> = Mutex::new(());
+
 struct ActiveBlock {
     count: usize,
     stop: Option<Sender<()>>,
@@ -177,8 +180,6 @@ mod platform {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    static TEST_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
     fn guard_blocks_and_releases() {

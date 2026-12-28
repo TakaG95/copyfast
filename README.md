@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/TakaG95/copyfast/releases/latest"><img src="https://img.shields.io/badge/Scarica-v1.0.3-F46A12?style=for-the-badge&logo=windows&logoColor=white" alt="Scarica v1.0.3"></a>
+  <a href="https://github.com/TakaG95/copyfast/releases/latest"><img src="https://img.shields.io/badge/Scarica-v1.0.4-F46A12?style=for-the-badge&logo=windows&logoColor=white" alt="Scarica v1.0.4"></a>
   <a href="#per-sviluppatori-e-utenti-avanzati"><img src="https://img.shields.io/badge/Compila-cargo%20build-F46A12?style=for-the-badge&logo=rust&logoColor=white" alt="Compila con Cargo"></a>
 </p>
 
@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/Rust-stable-orange?logo=rust&logoColor=white" alt="Rust">
   <img src="https://img.shields.io/badge/GUI-egui%20%2F%20eframe-FFB693" alt="egui / eframe">
   <img src="https://img.shields.io/badge/portable-un%20solo%20exe-2EA043" alt="Portable: un solo exe">
-  <img src="https://img.shields.io/badge/versione-1.0.3-F46A12" alt="Versione 1.0.3">
+  <img src="https://img.shields.io/badge/versione-1.0.4-F46A12" alt="Versione 1.0.4">
   <img src="https://img.shields.io/badge/licenza-uso%20personale%20libero-8A94A6" alt="Licenza: uso personale libero">
 </p>
 
@@ -42,9 +42,9 @@ Clicca su una schermata per aprirla a dimensione piena.
 
 ## Scarica
 
-- **Ultima versione:** [CopyFast v1.0.3 — `copyfast.exe`](https://github.com/TakaG95/copyfast/releases/latest) + `SHA256SUMS.txt`
+- **Ultima versione:** [CopyFast v1.0.4 — `copyfast.exe`](https://github.com/TakaG95/copyfast/releases/latest) + `SHA256SUMS.txt`
 - **Nel repository:** [`dist/copyfast.exe`](dist/copyfast.exe) (circa 10,9 MB, portable)
-- **SHA-256 di `dist/copyfast.exe` (v1.0.3):** `91077bc6aabc2016174cab8cccec4554511718820223c37154eeff72fad4ba55`
+- **SHA-256 di `dist/copyfast.exe` (v1.0.4):** `6b07595a8c1f4a516887ac407b0b2d5f19ba7c400c7bd2dedc95ede2294194f3`
 
 Doppio clic su `copyfast.exe` senza argomenti: si apre la finestra. Non serve installare nulla: funziona da qualsiasi cartella, chiavetta USB o disco esterno.
 
@@ -65,6 +65,7 @@ La firma del file è **self-signed** (un certificato locale, non di un'autorità
 - **Consigli per il tuo PC**: all'avvio CopyFast legge processore, RAM e tipo di disco di sorgente e destinazione, e indica il preset più adatto con un badge "Consigliato per il tuo PC".
 - **Finestra semplice**: tema scuro "Moderno" con accento arancio, coda di trasferimenti, velocità in grande, grafico degli ultimi 30 secondi, dettaglio per thread, pausa/riprendi, annulla, riepilogo finale con errori. Puoi anche trascinare file e cartelle nella finestra.
 - **Stand-by bloccato durante le copie**: mentre un trasferimento è in corso, anche in pausa, CopyFast impedisce al PC di andare in sospensione e allo schermo di spegnersi (`SetThreadExecutionState`). Il blocco vale anche con la finestra in secondo piano e viene rilasciato a fine copia, in caso di annullamento o errore. La finestra mostra l'indicazione **Stand-by bloccato** nella barra in alto e nella coda.
+- **Finalizzazione robusta**: se antivirus, Explorer o un altro programma tengono occupato il file di destinazione o il temporaneo, CopyFast ritenta la rinomina con brevi attese e, se il file finale è già identico e verificato, non segnala errori. Se la sorgente cambia durante la copia o la verifica fallisce, il messaggio indica il motivo preciso e il file temporaneo viene rimosso.
 - **Riga di comando**: stessi motori della GUI, per chi preferisce lo script o il terminale.
 
 ---
@@ -318,9 +319,9 @@ Click a screenshot to open it at full size.
 
 ## Download
 
-- **Latest version:** [CopyFast v1.0.3 — `copyfast.exe`](https://github.com/TakaG95/copyfast/releases/latest) + `SHA256SUMS.txt`
+- **Latest version:** [CopyFast v1.0.4 — `copyfast.exe`](https://github.com/TakaG95/copyfast/releases/latest) + `SHA256SUMS.txt`
 - **In the repository:** [`dist/copyfast.exe`](dist/copyfast.exe) (about 10.9 MB, portable)
-- **SHA-256 of `dist/copyfast.exe` (v1.0.3):** `91077bc6aabc2016174cab8cccec4554511718820223c37154eeff72fad4ba55`
+- **SHA-256 of `dist/copyfast.exe` (v1.0.4):** `6b07595a8c1f4a516887ac407b0b2d5f19ba7c400c7bd2dedc95ede2294194f3`
 
 Double-click `copyfast.exe` with no arguments to open the window. You do not need to install anything: it runs from any folder, USB drive or external disk.
 
@@ -341,6 +342,7 @@ The file signature is **self-signed** (a local certificate, not from a public au
 - **Advice for your PC**: at startup CopyFast reads the CPU, RAM and disk type of source and destination, and shows the best preset with a "Recommended for your PC" badge.
 - **Simple window**: dark "Modern" theme with an orange accent, transfer queue, large speed value, graph of the last 30 seconds, per-thread detail, pause/resume, cancel, final summary with errors. You can also drag files and folders into the window.
 - **Stand-by blocked during copies**: while a transfer is running, including while paused, CopyFast prevents the PC from sleeping and the display from turning off (`SetThreadExecutionState`). The block also applies when the window is in the background and is released when the copy ends, is cancelled or fails. The window shows the **Stand-by bloccato** indicator in the top bar and in the queue.
+- **Robust finalization**: if antivirus, Explorer or another program keeps the destination file or the temporary file busy, CopyFast retries the rename with short waits and does not report an error if the final file is already identical and verified. If the source changes during the copy or verification fails, the message states the exact reason and the temporary file is removed.
 - **Command line**: the same engines as the GUI, for scripts and terminals.
 
 ---
